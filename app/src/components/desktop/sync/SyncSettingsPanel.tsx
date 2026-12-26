@@ -10,6 +10,8 @@ import type { SyncDirection, SyncPair, SyncPairStatus, SyncPreview, SyncPreviewR
 import { previewSyncPair } from '../../../services/syncService';
 import { userFacingError } from '../../../services/userFacingError';
 import { SyncPlanPreview } from './SyncPlanPreview';
+import { Badge, Button, IconButton, Surface } from '../../ui';
+import { SettingsToggle } from '../../shared/SettingsControls';
 
 const DEFAULT_IGNORES = '.git/\nnode_modules/\n.DS_Store';
 
@@ -31,6 +33,7 @@ export function SyncSettingsPanel() {
   const [preview, setPreview] = useState<SyncPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const previewSequence = useRef(0);
+  const mountedRef = useRef(true);
   const currentOwner = useRef(ownerId); currentOwner.current = ownerId;
   const formRef = useRef<HTMLDivElement>(null);
   const enabled = settings.data?.enabled ?? false;
@@ -50,7 +53,13 @@ export function SyncSettingsPanel() {
     previewSequence.current += 1;
     setPreview(null); setPreviewError(null); setPreviewBusy(false);
   }, [draftSignature, ownerId]);
-  useEffect(() => () => { previewSequence.current += 1; }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      previewSequence.current += 1;
+    };
+  }, []);
 
   const resetDraft = () => {
     previewSequence.current += 1;
@@ -71,8 +80,15 @@ export function SyncSettingsPanel() {
   };
   const chooseFolder = async () => {
     const requestOwner = ownerId;
-    const selected = await open({ directory: true, multiple: false, title: t('settings.sync.select_folder') });
-    if (requestOwner === currentOwner.current && typeof selected === 'string') setSelectedPath(selected);
+    try {
+      const selected = await open({ directory: true, multiple: false, title: t('settings.sync.select_folder') });
+      if (!mountedRef.current || requestOwner !== currentOwner.current) return;
+      if (typeof selected === 'string') setSelectedPath(selected);
+    } catch (error) {
+      if (mountedRef.current && requestOwner === currentOwner.current) {
+        toast.error(userFacingError(error, t));
+      }
+    }
   };
   const runPreview = async () => {
     if (!ownerId || !selectedPath || channelId === '') return;
@@ -84,11 +100,11 @@ export function SyncSettingsPanel() {
     setPreviewBusy(true); setPreview(null); setPreviewError(null);
     try {
       const result = await previewSyncPair(request, ownerId);
-      if (sequence === previewSequence.current) setPreview(result);
+      if (mountedRef.current && sequence === previewSequence.current) setPreview(result);
     } catch (error) {
-      if (sequence === previewSequence.current) setPreviewError(userFacingError(error, t));
+      if (mountedRef.current && sequence === previewSequence.current) setPreviewError(userFacingError(error, t));
     } finally {
-      if (sequence === previewSequence.current) setPreviewBusy(false);
+      if (mountedRef.current && sequence === previewSequence.current) setPreviewBusy(false);
     }
   };
   const savePair = async () => {
@@ -103,17 +119,17 @@ export function SyncSettingsPanel() {
           previewToken: preview.reviewToken, isActive: activateAfterSave,
         });
       }
-      if (ownerId !== currentOwner.current) return;
+      if (!mountedRef.current || ownerId !== currentOwner.current) return;
       resetDraft(); toast.success(t('syncPreview.saved'));
     } catch (error) {
-      if (ownerId === currentOwner.current) { setPreview(null); toast.error(userFacingError(error, t)); }
-    } finally { if (ownerId === currentOwner.current) setBusy(false); }
+      if (mountedRef.current && ownerId === currentOwner.current) { setPreview(null); toast.error(userFacingError(error, t)); }
+    } finally { if (mountedRef.current && ownerId === currentOwner.current) setBusy(false); }
   };
   const runAction = async (operation: () => Promise<void>) => {
     setBusy(true);
     try { await operation(); }
-    catch (error) { if (ownerId === currentOwner.current) toast.error(userFacingError(error, t)); }
-    finally { if (ownerId === currentOwner.current) setBusy(false); }
+    catch (error) { if (mountedRef.current && ownerId === currentOwner.current) toast.error(userFacingError(error, t)); }
+    finally { if (mountedRef.current && ownerId === currentOwner.current) setBusy(false); }
   };
   const directionLabel = (value: SyncDirection) => value === 'upload_only' ? t('syncPreview.backup_mode') : value === 'download_only' ? t('syncPreview.download_mode') : t('syncPreview.two_way_mode');
   const phaseLabel = (pair: SyncPair, current?: SyncPairStatus) => {
@@ -126,57 +142,62 @@ export function SyncSettingsPanel() {
   };
 
   return <section className="space-y-5" aria-labelledby="folder-sync-title">
-    <div className="quiet-surface flex items-start justify-between gap-5 p-4">
+    <Surface className="flex items-start justify-between gap-5 p-4">
       <div className="flex gap-3">
-        <FolderInput className="mt-0.5 h-5 w-5 shrink-0 text-app-accent" />
+        <FolderInput className="mt-0.5 h-5 w-5 shrink-0 text-app-accent-text" />
         <div><h3 id="folder-sync-title" className="text-sm font-semibold text-app-text">{t('settings.sync.title')}</h3><p className="mt-1 max-w-lg text-xs leading-5 text-app-text-secondary">{t('syncPreview.setup_description')}</p></div>
       </div>
-      <button type="button" role="switch" aria-checked={enabled} disabled={busy || settings.isLoading} onClick={() => void runAction(() => setEnabled(!enabled))} className={`relative h-6 w-11 shrink-0 rounded-full transition ${enabled ? 'bg-app-accent' : 'bg-app-border-strong'} disabled:opacity-50`} aria-label={t('settings.sync.toggle')}>
-        <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${enabled ? 'translate-x-5 rtl:-translate-x-5' : 'translate-x-0.5 rtl:-translate-x-0.5'}`} />
-      </button>
-    </div>
-    {!enabled && <p className="rounded-lg border border-app-accent/25 bg-app-accent/5 p-3 text-xs leading-5 text-app-text-secondary">{t('syncPreview.global_paused')}</p>}
-    <div className="quiet-surface p-4">
+      <SettingsToggle checked={enabled} disabled={busy || settings.isLoading} label={t('settings.sync.toggle')} onChange={() => void runAction(() => setEnabled(!enabled))} />
+    </Surface>
+    {!enabled && <Surface className="border-app-accent/25 bg-app-accent/5 p-3 text-xs leading-5 text-app-text-secondary">{t('syncPreview.global_paused')}</Surface>}
+    <Surface className="p-4">
       <label className="flex items-start gap-2 text-xs leading-5 text-app-text"><input type="checkbox" disabled={busy || settings.isLoading} checked={fastScan} onChange={event => void runAction(() => setScanner(event.target.checked ? 'incremental' : 'full'))} aria-describedby="sync-fast-scan-help" className="mt-1 accent-app-accent" />{t('syncPreview.fast_scan')}</label>
       <p id="sync-fast-scan-help" className="mt-1 text-xs leading-5 text-app-text-tertiary">{t('syncPreview.fast_scan_help')}</p>
-    </div>
+    </Surface>
     <div className="space-y-3">{(pairs.data ?? []).map(pair => {
       const current = status.data?.pairs?.find(value => value.pairId === pair.id);
-      return <div key={pair.id} className="quiet-surface space-y-2 p-3">
+      return <Surface key={pair.id} className="space-y-2 p-3">
         <div className="flex items-start gap-3">
-          <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-app-accent" />
+          <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-app-accent-text" />
           <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-app-text">{pair.label ?? pair.channelId}</p><p className="break-all text-xs text-app-text-tertiary">{pair.localPath}</p></div>
-          <button type="button" disabled={busy} onClick={() => void runAction(async () => { await removePair(pair.id); if (editingId === pair.id) resetDraft(); })} className="quiet-control p-2 text-app-danger disabled:opacity-40" title={t('settings.sync.remove')} aria-label={t('settings.sync.remove')}><Trash2 className="h-4 w-4" /></button>
+          <IconButton type="button" tone="danger" label={t('settings.sync.remove')} disabled={busy} onClick={() => void runAction(async () => { await removePair(pair.id); if (mountedRef.current && ownerId === currentOwner.current && editingId === pair.id) resetDraft(); })}><Trash2 className="h-4 w-4" /></IconButton>
         </div>
         <p className="text-xs text-app-text-secondary">{directionLabel(pair.syncDirection)} · {pair.preferences?.propagateDeletions ? t('syncPreview.deletions_on') : t('syncPreview.deletions_off')}</p>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className={`text-xs ${!pair.accountOwner || current?.lastError ? 'text-app-warning' : 'text-app-text-secondary'}`}>{phaseLabel(pair, current)}{current && current.pendingOps > 0 ? ` · ${t('syncPreview.pending', { count: current.pendingOps })}` : ''}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={!pair.accountOwner || current?.lastError ? 'warning' : current?.phase === 'ready' ? 'success' : 'neutral'}>
+              {phaseLabel(pair, current)}
+            </Badge>
+            {current && current.pendingOps > 0 && (
+              <span className="text-xs text-app-text-secondary">{t('syncPreview.pending', { count: current.pendingOps })}</span>
+            )}
+          </div>
           <div className="flex gap-2">
-            <button type="button" disabled={busy} onClick={() => editPair(pair)} className="quiet-control flex items-center gap-1.5 px-2 py-1 text-xs text-app-accent disabled:opacity-40"><Eye className="h-3.5 w-3.5" />{t('syncPreview.edit')}</button>
-            {pair.accountOwner && <button type="button" disabled={busy} onClick={() => void runAction(() => setPairActive(pair.id, !pair.isActive))} className="quiet-control flex items-center gap-1.5 px-2 py-1 text-xs text-app-text-secondary disabled:opacity-40">{pair.isActive ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}{pair.isActive ? t('syncPreview.pause') : t('syncPreview.resume')}</button>}
+            <Button type="button" variant="ghost" size="xs" leadingIcon={<Eye className="h-3.5 w-3.5" />} disabled={busy} onClick={() => editPair(pair)} className="text-app-accent-text">{t('syncPreview.edit')}</Button>
+            {pair.accountOwner && <Button type="button" variant="ghost" size="xs" leadingIcon={pair.isActive ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />} disabled={busy} onClick={() => void runAction(() => setPairActive(pair.id, !pair.isActive))}>{pair.isActive ? t('syncPreview.pause') : t('syncPreview.resume')}</Button>}
           </div>
         </div>
         {current?.lastError && enabled && pair.isActive && <p className="text-xs leading-5 text-app-warning">{current.lastError}</p>}
         {current?.lastCheckedAt && <p className="text-xs text-app-text-tertiary">{t('syncPreview.checked_at', { time: new Date(current.lastCheckedAt * 1000).toLocaleString() })}</p>}
-      </div>;
+      </Surface>;
     })}</div>
 
-    <div ref={formRef} className="space-y-4 rounded-lg border border-app-border p-4">
+    <Surface ref={formRef} className="space-y-4 border-app-border p-4">
       <div className="flex items-center justify-between gap-3">
         <h4 className="text-sm font-semibold text-app-text">{editingPair ? `${t('syncPreview.edit')}: ${editingPair.label ?? editingPair.channelId}` : t('syncPreview.setup_title')}</h4>
-        {editingId !== null && <button type="button" disabled={busy} onClick={resetDraft} className="quiet-control px-2 py-1 text-xs text-app-text-secondary">{t('syncPreview.cancel_edit')}</button>}
+        {editingId !== null && <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={resetDraft}>{t('syncPreview.cancel_edit')}</Button>}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <button type="button" disabled={busy || editingId !== null} onClick={() => void chooseFolder().catch(error => toast.error(userFacingError(error, t)))} className="quiet-control min-w-0 border border-app-border px-3 py-2 text-start text-xs text-app-text disabled:opacity-60" aria-label={t('settings.sync.select_folder')} title={selectedPath ?? undefined}><span className="block truncate">{selectedPath ?? t('settings.sync.add_folder')}</span></button>
-        <select value={channelId} disabled={busy || editingId !== null} onChange={event => setChannelId(event.target.value ? Number(event.target.value) : '')} aria-label={t('settings.sync.select_channel')} className="app-select quiet-control border border-app-border bg-app-surface px-3 py-2 text-xs text-app-text disabled:opacity-60">
+        <Button type="button" variant="secondary" disabled={busy || editingId !== null} onClick={() => void chooseFolder()} className="min-w-0 justify-start text-start text-xs font-normal" aria-label={t('settings.sync.select_folder')} title={selectedPath ?? undefined}><span className="block truncate">{selectedPath ?? t('settings.sync.add_folder')}</span></Button>
+        <select value={channelId} disabled={busy || editingId !== null} onChange={event => setChannelId(event.target.value ? Number(event.target.value) : '')} aria-label={t('settings.sync.select_channel')} className="app-select quiet-control h-8 border border-app-border bg-app-surface-sunken/45 px-2.5 text-xs text-app-text outline-none focus:border-app-accent/60 disabled:opacity-45">
           <option value="">{t('settings.sync.select_channel')}</option>{folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
           {editingPair && !folders.some(folder => folder.id === editingPair.channelId) && <option value={editingPair.channelId}>{editingPair.label ?? editingPair.channelId}</option>}
         </select>
       </div>
-      {folders.length === 0 && editingId === null && <p className="flex items-center gap-1.5 text-xs text-app-warning"><AlertTriangle className="h-3.5 w-3.5" />{t('settings.sync.no_channels')}</p>}
+      {folders.length === 0 && editingId === null && <Surface className="flex items-center gap-1.5 border-app-warning/25 bg-app-warning/10 p-2.5 text-xs text-app-text"><AlertTriangle className="h-3.5 w-3.5 shrink-0 text-app-warning" />{t('settings.sync.no_channels')}</Surface>}
       <div>
         <label htmlFor="sync-direction" className="mb-1 block text-xs font-medium text-app-text">{t('syncPreview.mode')}</label>
-        <select id="sync-direction" value={direction} disabled={busy} onChange={event => { setDirection(event.target.value as SyncDirection); setPropagateDeletions(false); }} className="app-select quiet-control w-full border border-app-border bg-app-surface px-3 py-2 text-xs text-app-text"><option value="upload_only">{t('syncPreview.backup_mode')}</option><option value="download_only">{t('syncPreview.download_mode')}</option><option value="bidirectional">{t('syncPreview.two_way_mode')}</option></select>
+        <select id="sync-direction" value={direction} disabled={busy} onChange={event => { setDirection(event.target.value as SyncDirection); setPropagateDeletions(false); }} className="app-select quiet-control h-8 w-full border border-app-border bg-app-surface-sunken/45 px-2.5 text-xs text-app-text outline-none focus:border-app-accent/60 disabled:opacity-45"><option value="upload_only">{t('syncPreview.backup_mode')}</option><option value="download_only">{t('syncPreview.download_mode')}</option><option value="bidirectional">{t('syncPreview.two_way_mode')}</option></select>
         <p className="mt-2 text-xs leading-5 text-app-text-secondary">{direction === 'upload_only' ? t('syncPreview.backup_description') : direction === 'download_only' ? t('syncPreview.download_description') : t('syncPreview.two_way_description')}</p>
       </div>
       <div className="space-y-2">
@@ -185,7 +206,7 @@ export function SyncSettingsPanel() {
       </div>
       <div>
         <label htmlFor="sync-ignore-patterns" className="mb-1 block text-xs font-medium text-app-text">{t('syncPreview.ignore_patterns')}</label>
-        <textarea id="sync-ignore-patterns" value={ignoreText} disabled={busy} onChange={event => setIgnoreText(event.target.value)} rows={3} className="quiet-control w-full resize-y border border-app-border bg-app-surface px-3 py-2 font-mono text-xs text-app-text" aria-describedby="sync-ignore-help" />
+        <textarea id="sync-ignore-patterns" value={ignoreText} disabled={busy} onChange={event => setIgnoreText(event.target.value)} rows={3} className="quiet-control w-full resize-y border border-app-border bg-app-surface-sunken/45 px-3 py-2 font-mono text-xs text-app-text outline-none focus:border-app-accent/60" aria-describedby="sync-ignore-help" />
         <p id="sync-ignore-help" className="mt-1 text-xs leading-5 text-app-text-tertiary">{t('syncPreview.ignore_help')}</p>
       </div>
       <div>
@@ -196,14 +217,14 @@ export function SyncSettingsPanel() {
         <label className="flex items-start gap-2 text-xs leading-5 text-app-text"><input type="checkbox" disabled={busy} checked={adoptMatchingFiles} onChange={event => setAdoptMatchingFiles(event.target.checked)} aria-describedby="sync-adopt-help" className="mt-1 accent-app-accent" />{t('syncPreview.adopt_matching')}</label>
         <p id="sync-adopt-help" className="mt-1 text-xs leading-5 text-app-text-tertiary">{t('syncPreview.adopt_matching_help')}</p>
       </div>
-      <button type="button" disabled={!selectedPath || channelId === '' || busy || previewBusy} onClick={() => void runPreview()} className="quiet-control flex items-center justify-center gap-2 border border-app-accent px-3 py-2 text-xs font-medium text-app-accent disabled:opacity-40">{previewBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}{previewBusy ? t('syncPreview.preview_loading') : t('syncPreview.preview_button')}</button>
-      {previewError && <p role="alert" className="rounded-md border border-app-danger/30 p-3 text-xs leading-5 text-app-danger">{previewError}</p>}
+      <Button type="button" variant="secondary" leadingIcon={previewBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />} disabled={!selectedPath || channelId === '' || busy || previewBusy} onClick={() => void runPreview()} className="border-app-accent/40 text-xs text-app-accent-text">{previewBusy ? t('syncPreview.preview_loading') : t('syncPreview.preview_button')}</Button>
+      {previewError && <p role="alert" className="rounded-control border border-app-danger/30 bg-app-danger/10 p-3 text-xs leading-5 text-app-danger">{previewError}</p>}
       {preview && <SyncPlanPreview preview={preview} />}
       <label className="flex items-start gap-2 text-xs leading-5 text-app-text"><input type="checkbox" checked={activateAfterSave} disabled={busy} onChange={event => setActivateAfterSave(event.target.checked)} className="mt-1 accent-app-accent" />{t('syncPreview.start_after_save')}</label>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" disabled={!preview || busy || previewBusy} onClick={() => void savePair()} className="quiet-control flex items-center justify-center gap-2 bg-app-accent px-3 py-2 text-xs font-medium text-white disabled:opacity-40">{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{activateAfterSave ? t('syncPreview.save_active') : t('syncPreview.save_paused')}</button>
+        <Button type="button" variant="primary" leadingIcon={busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : undefined} disabled={!preview || busy || previewBusy} onClick={() => void savePair()} className="text-xs">{activateAfterSave ? t('syncPreview.save_active') : t('syncPreview.save_paused')}</Button>
         {!preview && <p className="text-xs text-app-text-tertiary">{t('syncPreview.preview_required')}</p>}
       </div>
-    </div>
+    </Surface>
   </section>;
 }

@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useContext, useState, ReactNode, useRef } from 'react';
+import { createContext, lazy, Suspense, useContext, useEffect, useState, ReactNode, useRef } from 'react';
 import { triggerHaptic } from '../services/feedback';
 import type { DownloadCollisionPolicy } from '../types/transfers';
 
@@ -33,9 +33,12 @@ const ConfirmationDialogs = lazy(() => import('../components/shared/Confirmation
 const ConfirmContext = createContext<ConfirmContextType | undefined>(undefined);
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
+    const [hasOpened, setHasOpened] = useState(false);
     const [isOpen, setIsOpen] = useState(false);
     const [options, setOptions] = useState<ConfirmOptions>({ title: '', message: '' });
-    const [resolveRef, setResolveRef] = useState<((value: boolean) => void) | null>(null);
+    const optionsRef = useRef(options);
+    optionsRef.current = options;
+    const confirmResolve = useRef<((value: boolean) => void) | null>(null);
     const [collisionOpen, setCollisionOpen] = useState(false);
     const collisionResolve = useRef<((value: DownloadCollisionPolicy | null) => void) | null>(null);
     const finishCollision = (value: DownloadCollisionPolicy | null) => {
@@ -54,39 +57,53 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         // Only one credential request is shown at a time; a newer request
         // dismisses the older one instead of stacking dialogs.
         secretResolve.current?.(null);
+        setHasOpened(true);
         setSecretOptions(opts);
         return new Promise<string | null>(resolve => { secretResolve.current = resolve; });
     };
     const chooseDownloadCollision = () => {
         collisionResolve.current?.(null);
+        setHasOpened(true);
         setCollisionOpen(true);
         return new Promise<DownloadCollisionPolicy | null>(resolve => { collisionResolve.current = resolve; });
     };
 
     const confirm = (opts: ConfirmOptions) => {
+        confirmResolve.current?.(false);
         if (opts.variant === 'danger') triggerHaptic('warning');
+        setHasOpened(true);
         setOptions(opts);
         setIsOpen(true);
         return new Promise<boolean>((resolve) => {
-            setResolveRef(() => resolve);
+            confirmResolve.current = resolve;
         });
     };
 
     const handleConfirm = () => {
-        triggerHaptic(options.variant === 'danger' ? 'warning' : 'success');
+        triggerHaptic(optionsRef.current.variant === 'danger' ? 'warning' : 'success');
         setIsOpen(false);
-        if (resolveRef) resolveRef(true);
+        const resolve = confirmResolve.current;
+        confirmResolve.current = null;
+        resolve?.(true);
     };
 
     const handleCancel = () => {
         setIsOpen(false);
-        if (resolveRef) resolveRef(false);
+        const resolve = confirmResolve.current;
+        confirmResolve.current = null;
+        resolve?.(false);
     };
+
+    useEffect(() => () => {
+        confirmResolve.current?.(false);
+        collisionResolve.current?.(null);
+        secretResolve.current?.(null);
+    }, []);
 
     return (
         <ConfirmContext.Provider value={{ confirm, chooseDownloadCollision, promptSecret }}>
             {children}
-            {(isOpen || collisionOpen || secretOptions) && <Suspense fallback={null}>
+            {hasOpened && <Suspense fallback={null}>
                 <ConfirmationDialogs isOpen={isOpen} collisionOpen={collisionOpen} options={options}
                     secretOptions={secretOptions} onSecret={finishSecret}
                     onConfirm={handleConfirm} onCancel={handleCancel} onCollision={finishCollision} />

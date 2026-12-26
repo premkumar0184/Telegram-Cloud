@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bell, Eye, MonitorUp, PanelTopClose } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -18,8 +18,11 @@ export function DesktopBehaviorSettings() {
   const [preferences, setPreferences] = useState<DesktopPreferences>(DEFAULT_DESKTOP_PREFERENCES);
   const [permission, setPermission] = useState<NotificationPermission>('prompt');
   const [loaded, setLoaded] = useState(false);
+  const mountedRef = useRef(true);
+  const commitSeqRef = useRef(0);
 
   useEffect(() => {
+    mountedRef.current = true;
     let active = true;
     void Promise.all([getDesktopPreferences(), getNotificationPermission()])
       .then(([nextPreferences, nextPermission]) => {
@@ -33,17 +36,27 @@ export function DesktopBehaviorSettings() {
       .finally(() => {
         if (active) setLoaded(true);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      mountedRef.current = false;
+    };
   }, []);
 
   const commit = async (updates: Partial<DesktopPreferences>) => {
+    const seq = ++commitSeqRef.current;
     const previous = preferences;
     const next = { ...preferences, ...updates };
     setPreferences(next);
     try {
-      setPreferences(await updateDesktopPreferences(next));
+      const updated = await updateDesktopPreferences(next);
+      if (mountedRef.current && commitSeqRef.current === seq) {
+        setPreferences(updated);
+      }
     } catch {
-      setPreferences(previous);
+      if (!mountedRef.current) return;
+      if (commitSeqRef.current === seq) {
+        setPreferences(previous);
+      }
       toast.error(t('settings.desktop_save_failed'));
     }
   };
@@ -56,6 +69,7 @@ export function DesktopBehaviorSettings() {
     let nextPermission = permission;
     if (nextPermission === 'prompt') {
       nextPermission = await requestNotificationPermission().catch(() => 'unavailable');
+      if (!mountedRef.current) return;
       setPermission(nextPermission);
     }
     if (nextPermission !== 'granted') {
@@ -71,18 +85,18 @@ export function DesktopBehaviorSettings() {
 
   return (
     <section className="space-y-3">
-      <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-telegram-subtext">
+      <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-app-text-secondary">
         <MonitorUp className="h-3.5 w-3.5" />
         {t('settings.desktop_behavior')}
       </h3>
       <SettingsRow
-        icon={<PanelTopClose className="h-4 w-4 text-telegram-subtext" />}
+        icon={<PanelTopClose className="h-4 w-4 text-app-text-secondary" />}
         title={t('settings.desktop_background_mode')}
         description={t('settings.desktop_background_mode_desc')}
         control={<SettingsToggle disabled={!loaded} checked={preferences.backgroundModeEnabled} label={t('settings.desktop_background_mode')} onChange={() => void commit({ backgroundModeEnabled: !preferences.backgroundModeEnabled, closeBehavior: preferences.backgroundModeEnabled ? 'quit' : 'background' })} />}
       />
       <SettingsRow
-        icon={<Bell className="h-4 w-4 text-telegram-subtext" />}
+        icon={<Bell className="h-4 w-4 text-app-text-secondary" />}
         title={t('settings.desktop_notifications')}
         description={permission === 'denied' ? t('settings.desktop_notifications_denied') : t('settings.desktop_notifications_desc')}
         control={<SettingsToggle disabled={!loaded} checked={preferences.notificationsEnabled && permission === 'granted'} label={t('settings.desktop_notifications')} onChange={() => void toggleNotifications()} />}
@@ -95,19 +109,19 @@ export function DesktopBehaviorSettings() {
           ['notifyAttention', 'settings.desktop_notify_attention'],
         ] as const).map(([key, label]) => (
           <label key={key} className={`flex items-center gap-2 text-xs text-app-text-secondary ${notificationControlsDisabled ? 'opacity-45' : ''}`}>
-            <input type="checkbox" disabled={notificationControlsDisabled} checked={preferences[key]} onChange={() => void commit({ [key]: !preferences[key] })} className="accent-telegram-primary" />
+            <input type="checkbox" disabled={notificationControlsDisabled} checked={preferences[key]} onChange={() => void commit({ [key]: !preferences[key] })} className="accent-app-accent" />
             {t(label)}
           </label>
         ))}
       </div>
       <SettingsRow
-        icon={<MonitorUp className="h-4 w-4 text-telegram-subtext" />}
+        icon={<MonitorUp className="h-4 w-4 text-app-text-secondary" />}
         title={t('settings.desktop_notify_visible')}
         description={t('settings.desktop_notify_visible_desc')}
         control={<SettingsToggle disabled={notificationControlsDisabled} checked={preferences.notifyWhileVisible} label={t('settings.desktop_notify_visible')} onChange={() => void commit({ notifyWhileVisible: !preferences.notifyWhileVisible })} />}
       />
       <SettingsRow
-        icon={<Eye className="h-4 w-4 text-telegram-subtext" />}
+        icon={<Eye className="h-4 w-4 text-app-text-secondary" />}
         title={t('settings.desktop_notification_filenames')}
         description={t('settings.desktop_notification_filenames_desc')}
         control={<SettingsToggle disabled={notificationControlsDisabled} checked={preferences.showFilenamesInNotifications} label={t('settings.desktop_notification_filenames')} onChange={() => void commit({ showFilenamesInNotifications: !preferences.showFilenamesInNotifications })} />}

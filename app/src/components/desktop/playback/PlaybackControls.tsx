@@ -43,10 +43,10 @@ export function PlaybackControls({ playback }: { playback: DesktopPlayback }) {
                     if (!bookmarkLabel.trim()) return;
                     void playback.addBookmark(bookmarkLabel.trim()).then(saved => { if (saved) setBookmarkLabel(''); });
                 }}>
-                    <input aria-label={t('playback.bookmark_label')} maxLength={100} value={bookmarkLabel} onChange={event => setBookmarkLabel(event.target.value)} placeholder={t('playback.bookmark_placeholder')} className="min-w-0 flex-1 rounded border border-white/20 bg-white/10 px-2 py-1.5 text-white" />
+                    <input aria-label={t('playback.bookmark_label')} maxLength={100} value={bookmarkLabel} onChange={event => setBookmarkLabel(event.target.value)} placeholder={t('playback.bookmark_placeholder')} className="min-w-0 flex-1 rounded-control border border-white/20 bg-white/10 px-2 py-1.5 text-white" />
                     <button type="submit" disabled={!playback.historyAvailable || !bookmarkLabel.trim()} className="viewer-control playback-action">{t('playback.add')}</button>
                 </form>
-                {playback.bookmarks.length === 0 && <p className="text-white/50">{t('playback.empty_bookmarks')}</p>}
+                {playback.bookmarks.length === 0 && <p className="text-white/70">{t('playback.empty_bookmarks')}</p>}
                 {playback.bookmarks.map(bookmark => <div key={bookmark.positionMs} className="flex items-center gap-2">
                     <button type="button" className="min-w-0 flex-1 truncate text-start hover:text-white" onClick={() => playback.seek(bookmark.positionMs)}>{playbackTime(bookmark.positionMs)} · {bookmark.label}</button>
                     <button type="button" className="viewer-control" aria-label={t('playback.remove_bookmark', { label: bookmark.label })} onClick={() => void playback.removeBookmark(bookmark.positionMs)}><Trash2 className="h-3.5 w-3.5" /></button>
@@ -60,7 +60,7 @@ export function PlaybackControls({ playback }: { playback: DesktopPlayback }) {
             </section>
             <section aria-label={t('playback.queue_label')} className="space-y-2">
                 <h3 className="flex items-center gap-2 font-medium"><ListMusic className="h-4 w-4" />{t('playback.up_next', { count: playback.queue.length })}</h3>
-                {playback.queue.length === 0 && <p className="text-white/50">{t('playback.empty_queue')}</p>}
+                {playback.queue.length === 0 && <p className="text-white/70">{t('playback.empty_queue')}</p>}
                 {playback.queue.map(item => <div key={`${item.folderId ?? 'saved'}:${item.messageId}`} className="flex items-center gap-2">
                     <button type="button" disabled={!playback.canPlayQueue} className="min-w-0 flex-1 truncate text-start hover:text-white disabled:opacity-50" onClick={() => void playback.playQueued(item)}>{item.name}</button>
                     <button type="button" className="viewer-control" aria-label={t('playback.remove_queue', { name: item.name })} onClick={() => void playback.removeQueued(item)}><Trash2 className="h-3.5 w-3.5" /></button>

@@ -376,7 +376,7 @@ test('Always Standard applies to native drops, zipped folders and URL uploads', 
   await page.getByRole('button', { name: 'Upload Folder...', exact: true }).click();
   expect((await expectQueued(page, 2))[0]).toMatchObject({ filename: 'Archive.zip', folderId: 9, protectionMode: 'standard' });
   await page.getByRole('button', { name: 'Preferences', exact: true }).click();
-  await page.getByRole('menu').getByRole('button', { name: 'Remote Upload', exact: true }).click();
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Remote Upload', exact: true }).click();
   const remote = page.getByRole('dialog', { name: 'Remote Upload (URL)', exact: true });
   await remote.getByPlaceholder('https://example.com/file.zip').fill('https://example.invalid/Remote.zip');
   await remote.getByRole('combobox').selectOption('9');

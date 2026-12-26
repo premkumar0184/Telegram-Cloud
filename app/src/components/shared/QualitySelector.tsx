@@ -43,14 +43,16 @@ export function QualitySelector({
     };
 
     return (
-        <div className="flex items-center gap-2 bg-black/50 backdrop-blur-sm rounded-lg px-2 py-1.5 border border-white/10">
+        <div className="flex items-center gap-2 bg-black/50 backdrop-blur-sm rounded-container px-2 py-1.5 border border-white/10">
             {/* Adaptive toggle */}
             <button
+                type="button"
+                aria-pressed={adaptiveMode}
                 onClick={onToggleAdaptive}
-                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-all duration-200 ${
+                className={`flex items-center gap-1 px-2 py-1 rounded-control text-[11px] font-medium transition-all duration-200 ${
                     adaptiveMode
                         ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                        : 'text-white/40 hover:text-white/70 border border-transparent'
+                        : 'text-white/70 hover:text-white border border-transparent'
                 }`}
                 title={adaptiveMode
                     ? 'Adaptive mode: ON — auto-adjusts quality'
@@ -89,7 +91,7 @@ export function QualitySelector({
                 } else if (variantState === 'failed') {
                     statusIcon = <AlertTriangle className="w-3 h-3 text-red-400" />;
                 } else if (isHls && !canTranscode) {
-                    statusIcon = <Gauge className="w-3 h-3 text-white/30" />;
+                    statusIcon = <Gauge className="w-3 h-3 text-white/70" />;
                 }
 
                 const tooltipHint = quality === 'original'
@@ -113,15 +115,17 @@ export function QualitySelector({
                 return (
                     <button
                         key={quality}
+                        type="button"
+                        aria-pressed={isActive}
                         onClick={() => handleManualQuality(quality)}
-                        className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-medium transition-all duration-200 ${
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded-control text-[11px] font-medium transition-all duration-200 ${
                             isActive
-                                ? 'bg-telegram-primary/20 text-telegram-primary border border-telegram-primary/30'
+                                ? 'bg-white/15 text-white border border-white/30'
                                 : adaptiveMode
-                                    ? 'text-white/35 hover:text-white/80 hover:bg-white/5 border border-transparent'
+                                    ? 'text-white/70 hover:text-white hover:bg-white/5 border border-transparent'
                                     : isDisabled
                                         ? 'text-white/25 hover:text-white/50 hover:bg-white/5 border border-white/5 opacity-50 cursor-not-allowed'
-                                        : 'text-white/50 hover:text-white/80 hover:bg-white/5 border border-transparent'
+                                        : 'text-white/70 hover:text-white hover:bg-white/5 border border-transparent'
                         }`}
                         title={tooltipHint}
                         disabled={isDisabled}
@@ -129,10 +133,10 @@ export function QualitySelector({
                         {statusIcon}
                         <span>{canTranscode ? qualityLabel(quality, t('settings.original')) : throttleLabel(quality)}</span>
                         {isHls && !canTranscode && !isUpscale && (
-                            <span className="text-[8px] text-amber-400/60 ml-0.5">{t('viewer.cap')}</span>
+                            <span className="text-[8px] text-amber-300 ms-0.5">{t('viewer.cap')}</span>
                         )}
                         {isUpscale && (
-                            <span className="text-[8px] text-white/20 ml-0.5">N/A</span>
+                            <span className="text-[8px] text-white/50 ms-0.5">N/A</span>
                         )}
                     </button>
                 );
@@ -142,7 +146,7 @@ export function QualitySelector({
             {adaptiveMode && measuredSpeedKbps !== undefined && measuredSpeedKbps > 0 && (
                 <>
                     <div className="w-px h-5 bg-white/15" />
-                    <span className="flex items-center gap-1 text-[10px] text-white/40">
+                    <span className="flex items-center gap-1 text-[10px] text-white/70">
                         <Zap className="w-3 h-3" />
                         {measuredSpeedKbps > 999
                             ? `${(measuredSpeedKbps / 1000).toFixed(1)} Mbps`

@@ -1,3 +1,4 @@
+import { sourceFolder } from '../../../services/fileIdentity';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Folder, MoreVertical, Check } from 'lucide-react';
@@ -16,13 +17,24 @@ interface FileListItemProps {
     selectedIds: number[];
     onFileClick: (e: React.MouseEvent, file: TelegramFile) => void;
     handleContextMenu: (e: React.MouseEvent, file: TelegramFile) => void;
+    activeFolderId?: number | null;
+    isContextMenuOpen?: boolean;
+    onActionsPointerDownCapture?: (e: React.PointerEvent<HTMLButtonElement>) => void;
     disableDrag?: boolean;
 }
 
 export function FileListItem({
-    file, selectedIds, onFileClick, handleContextMenu, disableDrag = false
+    file,
+    selectedIds,
+    onFileClick,
+    handleContextMenu,
+    activeFolderId,
+    isContextMenuOpen = false,
+    onActionsPointerDownCapture,
+    disableDrag = false,
 }: FileListItemProps) {
     const { t, i18n } = useTranslation();
+    const sourceFolderId = sourceFolder(file, activeFolderId ?? null);
     const timestamp = Date.parse(file.created_at || '');
     const dateLabel = Number.isFinite(timestamp) ? new Date(timestamp).toLocaleDateString(i18n.resolvedLanguage, { month: 'short', day: 'numeric', year: 'numeric' }) : (file.created_at || '—');
     const { isFolder } = describeFileActions(file);
@@ -55,14 +67,14 @@ export function FileListItem({
     // Lazy video metadata badge (.mp4 only)
     const { data: videoMeta, isLoading: videoMetaLoading } = useVideoMetadata(
         file.id,
-        file.folder_id ?? null,
+        sourceFolderId,
         file.name,
     );
 
     // Cached HLS variants
     const { data: cachedVariants } = useCachedVariants(
         file.id,
-        file.folder_id ?? null,
+        sourceFolderId,
         file.name,
     );
     const cachedQualities = (cachedVariants || []).filter(v => v.available).map(v => v.quality);
@@ -76,8 +88,9 @@ export function FileListItem({
             style={{ opacity: isDragging ? 0.45 : undefined }}
             {...(!isFolder ? attributes : {})}
             {...(!isFolder ? listeners : {})}
-            onKeyDown={event => { if (!isFolder && event.target === event.currentTarget) listeners?.onKeyDown?.(event); }}
+            onKeyDown={event => { if (!isFolder && event.target === event.currentTarget && !(event.key === 'Enter' && !dragActive)) listeners?.onKeyDown?.(event); }}
             aria-disabled={undefined}
+            aria-pressed={undefined}
             role="group"
             aria-label={file.name}
             className={`group grid h-10 cursor-pointer grid-cols-[1.75rem_minmax(0,1fr)_2rem] items-center gap-3 border-b border-app-border-subtle px-3 transition-colors hover:bg-app-hover sm:grid-cols-[1.75rem_minmax(0,2fr)_6rem_8rem_2rem]
@@ -86,37 +99,42 @@ export function FileListItem({
             `}
         >
             <div className="flex justify-center">
-                {isFolder ? <Folder className="h-4 w-4 text-app-accent" /> : <FileTypeIcon filename={file.name} className="h-4 w-4" />}
+                {isFolder ? <Folder className="h-4 w-4 text-app-accent-text" aria-hidden="true" /> : <FileTypeIcon filename={file.name} className="h-4 w-4" />}
             </div>
             <div className="min-w-0 truncate text-ui font-medium text-app-text">
                 <span>{file.name}</span>
                 <EncryptionBadge state={file.encryption_state ?? 'plain'} className="ms-1.5 align-middle" />
                 <VideoMetaBadge metadata={videoMeta} isLoading={videoMetaLoading} />
                 {cachedQualities.length > 0 && (
-                    <span className="inline-flex items-center gap-0.5 ml-1.5">
+                    <span className="ms-1.5 inline-flex items-center gap-0.5">
                         {cachedQualities.map(q => (
-                            <span key={q} className="inline-flex items-center gap-0.5 rounded bg-emerald-500/10 px-1 py-0.5 text-badge font-medium text-emerald-400">
-                                <Check className="w-2.5 h-2.5" />
+                            <span key={q} className="inline-flex items-center gap-0.5 rounded border border-app-success/20 bg-app-success/10 px-1 py-0.5 text-badge font-medium tabular-nums text-app-text">
+                                <Check className="h-2.5 w-2.5" aria-hidden="true" />
                                 {q}
                             </span>
                         ))}
                     </span>
                 )}
             </div>
-            <div className="hidden truncate text-end text-metadata text-app-text-secondary sm:block">{file.sizeStr}</div>
+            <div className="hidden truncate text-end text-metadata tabular-nums text-app-text-secondary sm:block">{file.sizeStr}</div>
             <div className="hidden truncate text-end text-metadata tabular-nums text-app-text-tertiary sm:block" title={file.created_at}>{dateLabel}</div>
 
             {/* 3-dot Menu Button — in grid flow, not absolutely positioned */}
             <div className="flex justify-end">
                 <button
+                    type="button"
+                    onPointerDownCapture={onActionsPointerDownCapture}
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                         e.stopPropagation();
                         handleContextMenu(e, file);
                     }}
                     className="quiet-control flex h-7 w-7 items-center justify-center border border-transparent text-app-text-secondary hover:border-app-border hover:text-app-text"
                     aria-label={t('workspace.file_actions', { name: file.name })}
+                    aria-haspopup="menu"
+                    aria-expanded={isContextMenuOpen}
                 >
-                    <MoreVertical className="h-3.5 w-3.5" />
+                    <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
             </div>
         </div>

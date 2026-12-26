@@ -9,12 +9,14 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import {
     closestCenter,
+    type CollisionDetection,
     DndContext,
     DragEndEvent,
     DragOverlay,
     DragStartEvent,
     KeyboardSensor,
     PointerSensor,
+    pointerWithin,
     useSensor,
     useSensors,
 } from '@dnd-kit/core';
@@ -28,16 +30,12 @@ import { Sidebar } from './dashboard/Sidebar';
 import { TopBar } from './dashboard/TopBar';
 import { FileExplorer, type SortDirection, type SortField } from './dashboard/FileExplorer';
 import { TransferCenter } from './dashboard/TransferCenter';
-import { MoveToFolderModal } from './dashboard/MoveToFolderModal';
 import { ExternalDropBlocker } from './dashboard/ExternalDropBlocker';
 import type { SettingsTab } from './dashboard/SettingsModal';
-import { RenameFileModal } from './dashboard/RenameFileModal';
 import { DesktopAdBanner } from './dashboard/DesktopAdBanner';
-import { KeyboardShortcutsDialog } from './dashboard/KeyboardShortcutsDialog';
-import { DriveConceptTour } from './dashboard/DriveConceptTour';
 import { LazyFeatureBoundary } from '../shared/LazyFeatureBoundary';
 import { SyncDashboard } from './sync/SyncDashboard';
-import { Files, Link, Copy, Check, X, Loader2, Share2 } from 'lucide-react';
+import { Files } from 'lucide-react';
 
 // Hooks
 import { useTelegramConnection } from '../../hooks/useTelegramConnection';
@@ -69,8 +67,31 @@ const LazySettingsModal = lazy(() => import('./dashboard/SettingsModal').then((m
 const SupporterOfferDialog = lazy(() => import('../shared/SupporterOfferDialog').then(module => ({ default: module.SupporterOfferDialog })));
 const LazyHelpCenterDialog = lazy(() => import('./dashboard/HelpCenterDialog').then((module) => ({ default: module.HelpCenterDialog })));
 const LazyWorkspaceHub = lazy(() => import('../workspace/WorkspaceHub').then(module => ({ default: module.WorkspaceHub })));
+const LazyMoveToFolderModal = lazy(() => import('./dashboard/MoveToFolderModal').then(module => ({ default: module.MoveToFolderModal })));
+const LazyRenameFileModal = lazy(() => import('./dashboard/RenameFileModal').then(module => ({ default: module.RenameFileModal })));
+const LazyKeyboardShortcutsDialog = lazy(() => import('./dashboard/KeyboardShortcutsDialog').then(module => ({ default: module.KeyboardShortcutsDialog })));
+const LazyDriveConceptTour = lazy(() => import('./dashboard/DriveConceptTour').then(module => ({ default: module.DriveConceptTour })));
+const LazyBulkShareDialog = lazy(() => import('./dashboard/BulkShareDialog').then(module => ({ default: module.BulkShareDialog })));
+const LazyCommandPalette = lazy(() =>
+    import('./dashboard/CommandPalette').then((module) => ({ default: module.CommandPalette })),
+);
 
-export function Dashboard({ onLogout }: { onLogout: () => void }) {
+const desktopCollisionDetection: CollisionDetection = (args) => {
+    if (args.active.data.current?.kind === 'telegram-files') {
+        const scopedArgs = {
+            ...args,
+            droppableContainers: args.droppableContainers.filter((container) => {
+                const kind = container.data.current?.kind;
+                return kind === 'sidebar-folder' || kind === 'content-folder';
+            }),
+        };
+        return args.pointerCoordinates ? pointerWithin(scopedArgs) : closestCenter(scopedArgs);
+    }
+
+    return args.pointerCoordinates ? pointerWithin(args) : closestCenter(args);
+};
+
+export function Dashboard({ onLogout, startupModalBlocked = false }: { onLogout: () => void; startupModalBlocked?: boolean }) {
     const queryClient = useQueryClient();
     const { t } = useTranslation();
     const [workspaceKeys, setWorkspaceKeys] = useState<string[] | null>(null);
@@ -108,8 +129,8 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
 
     useEffect(() => {
         if (sessionStorage.getItem('telegram-drive-recovered-session') !== 'true') return;
-        sessionStorage.removeItem('telegram-drive-recovered-session');
         const timer = window.setTimeout(() => {
+            sessionStorage.removeItem('telegram-drive-recovered-session');
             toast.success('We recovered your session — transfers are still queued.');
         }, 500);
         return () => window.clearTimeout(timer);
@@ -124,6 +145,10 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const [showSettings, setShowSettings] = useState(false);
     const settingsModuleRequested = useRef(false);
     if (showSettings) settingsModuleRequested.current = true;
+    const [showCommandPalette, setShowCommandPalette] = useState(false);
+    const commandPaletteRequested = useRef(false);
+    if (showCommandPalette) commandPaletteRequested.current = true;
+    const commandPaletteReturnFocusRef = useRef<HTMLElement | null>(null);
     const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('general');
     const [focusSupporter, setFocusSupporter] = useState(false);
     const [transferCenterOpenRequest, setTransferCenterOpenRequest] = useState(0);
@@ -174,6 +199,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 if (disposed) return;
                 queryClient.setQueriesData<TelegramFile[]>({ queryKey: ['files'] }, files =>
                     files?.filter(file => file.encryption_state !== 'encrypted_unlocked'));
+                clearImageMemoryCaches();
                 void queryClient.invalidateQueries({ queryKey: ['files'] });
             });
         }).then(unlisten => { if (disposed) unlisten(); else stop = unlisten; });
@@ -185,7 +211,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const [internalDrag, setInternalDrag] = useState<{ ownerId: string; fileIds: number[]; files: TelegramFile[]; label: string; isCurrent: () => boolean } | null>(null);
     const dragSensors = useSensors(
         useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
-        useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+        useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, scrollBehavior: 'auto' }),
     );
 
     const handleSortChange = (field: SortField) => {
@@ -213,7 +239,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const [renameRequest, setRenameRequest] = useState<{ ownerId: string; file: TelegramFile } | null>(null);
     const renameFileTarget = renameRequest?.ownerId === accountId ? renameRequest.file : null;
     const moveFileTarget = showMoveModal && moveRequest?.files.length === 1 ? moveRequest.files[0] : null;
-    useEffect(() => { setSelectedIds([]); setMoveRequest(null); setRenameRequest(null); setInternalDrag(null); }, [accountId]);
+    useEffect(() => { setSelectedIds([]); setMoveRequest(null); setRenameRequest(null); setInternalDrag(null); setShowCommandPalette(false); commandPaletteReturnFocusRef.current = null; }, [accountId]);
 
     useEffect(() => {
         let cancelled = false;
@@ -226,6 +252,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                         setTransferCenterOpenRequest(value => value + 1);
                     } else if (payload.target === 'settings') {
                         setSettingsInitialTab('general');
+                        setFocusSupporter(false);
                         setShowSettings(true);
                     }
                 }),
@@ -257,6 +284,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         const openSettings = (event: Event) => {
             const tab = (event as CustomEvent<{ tab?: SettingsTab }>).detail?.tab ?? 'general';
             setSettingsInitialTab(tab);
+            setFocusSupporter(tab === 'license');
             setShowSettings(true);
         };
         window.addEventListener('telegram-drive-open-settings', openSettings);
@@ -342,8 +370,9 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const { downloadQueue, queueDownload, queueBulkDownload, clearFinished: clearDownloads, cancelAll: cancelDownloads, pauseAll: pauseDownloads, resumeAll: resumeDownloads, cancelItem: cancelDownloadItem, retryItem: retryDownloadItem } = useFileDownload(store, undefined, undefined, accountId ?? undefined);
 
     const showSupporterOffer = useSupporterPrompt(
-        Boolean(!accountId || isLoading || isSyncing || previewFile || playingFile || pdfFile || archiveViewFile
-            || localPreview || showSettings || showMoveModal || shareFile || showRemoteUpload || showHelp
+        Boolean(!accountId || isLoading || isSyncing || !settings.crashReportingConsentSeen || startupModalBlocked
+            || previewFile || playingFile || pdfFile || archiveViewFile
+            || localPreview || showSettings || showCommandPalette || showMoveModal || shareFile || showRemoteUpload || showHelp
             || showShortcuts || renameFolder || renameFileTarget || bulkShareLinks || bulkShareLoading
             || internalDrag || selectedIds.length || workspaceKeys !== null || searchTerm
             || uploadQueue.some(item => ['pending', 'uploading', 'downloading', 'encrypting', 'verifying'].includes(item.status))
@@ -394,6 +423,64 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         }
     }, []);
 
+    const handlePreview = useCallback((file: TelegramFile, orderedFiles?: TelegramFile[], localPath?: string) => {
+        setLocalPreview(localPath ? { key: previewFileKey(file), path: localPath } : null);
+        if (localPath && !isMediaFile(file.name) && !isPdfFile(file.name) && !isImageFile(file.name)) {
+            setPlayingFile(null); setPreviewFile(null); setPdfFile(null); setArchiveViewFile(null);
+            void invoke('cmd_open_file_externally', { path: localPath }).catch(() => toast.error(t('workspace.preview_failed')));
+            return;
+        }
+        const sourceFolderId = sourceFolder(file, activeFolderId);
+        const openedOwner = accountId;
+        const openedGeneration = fileLoadScopeRef.current.generation;
+        if (openedOwner) void invoke('cmd_record_file_opened', {
+            ownerId: openedOwner,
+            folderId: sourceFolderId,
+            messageId: file.id,
+            fileName: file.name,
+            fileSize: file.size,
+            mimeType: file.mime_type ?? null,
+            fileExt: file.file_ext ?? null,
+            createdAt: file.created_at ?? null,
+            encryptionState: file.encryption_state ?? 'plain',
+        }).then(() => {
+            if (fileLoadScopeRef.current.generation === openedGeneration) return queryClient.invalidateQueries({
+                queryKey: ['files', 'recents'], predicate: query => query.queryKey[query.queryKey.length - 1] === openedOwner,
+            });
+        }).catch(() => {});
+        const contextFiles = (localPath ? [file] : orderedFiles || displayedFiles).filter((f) => f.type !== 'folder');
+        const contextIndex = contextFiles.findIndex((candidate) => sameFile(candidate, file));
+
+        setPreviewContextFiles(contextFiles);
+        setPreviewContextIndex(contextIndex);
+
+        const isMedia = isMediaFile(file.name);
+        const isPdf = isPdfFile(file.name);
+        const isArchive = isArchiveFile(file.name);
+
+        if (isArchive) {
+            setArchiveViewFile(file);
+            setPreviewFile(null);
+            setPlayingFile(null);
+            setPdfFile(null);
+        } else if (isMedia) {
+            setPlayingFile(file);
+            setPreviewFile(null);
+            setPdfFile(null);
+            setArchiveViewFile(null);
+        } else if (isPdf) {
+            setPdfFile(file);
+            setPreviewFile(null);
+            setPlayingFile(null);
+            setArchiveViewFile(null);
+        } else {
+            setPreviewFile(file);
+            setPlayingFile(null);
+            setPdfFile(null);
+            setArchiveViewFile(null);
+        }
+    }, [t, activeFolderId, accountId, queryClient, displayedFiles]);
+
     const handleEnter = useCallback(() => {
         if (selectedIds.length === 1) {
             const selected = displayedFiles.find(f => f.id === selectedIds[0]);
@@ -405,7 +492,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 }
             }
         }
-    }, [selectedIds, displayedFiles, setActiveFolderId]);
+    }, [selectedIds, displayedFiles, setActiveFolderId, handlePreview]);
 
 
     useLayoutEffect(() => {
@@ -476,7 +563,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         if (!accountId || !captureMutationScope()()) return;
         const files = displayedFiles.filter(file => selectedIds.includes(file.id))
             .map(file => ({ ...file, folder_id: sourceFolder(file, activeFolderId) }));
-        if (files.length && files.length === selectedIds.length) setMoveRequest({ ownerId: accountId, files });
+        if (files.length) setMoveRequest({ ownerId: accountId, files });
     }, [accountId, activeFolderId, captureMutationScope, displayedFiles, selectedIds]);
 
     const handleRename = useCallback((file: TelegramFile) => {
@@ -521,68 +608,121 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         onRename: handleKeyboardRename,
         onShowShortcuts: () => setShowShortcuts(true),
         enabled: !previewFile && !playingFile && !pdfFile && !archiveViewFile
-            && !showMoveModal && !showSettings && !showShortcuts && !showHelp && !supporterOfferTrigger && workspaceKeys === null
-            && !showRemoteUpload && !shareFile && !bulkShareLinks
-            && settings.driveTourSeen
+            && !showMoveModal && !showSettings && !showCommandPalette && !showShortcuts && !showHelp && !supporterOfferTrigger && workspaceKeys === null
+            && !showRemoteUpload && !shareFile && !bulkShareLinks && !renameFolder && !renameFileTarget
+            && !internalDrag
+            && settings.crashReportingConsentSeen && !startupModalBlocked && settings.driveTourSeen
     });
 
-    const handlePreview = (file: TelegramFile, orderedFiles?: TelegramFile[], localPath?: string) => {
-        setLocalPreview(localPath ? { key: previewFileKey(file), path: localPath } : null);
-        if (localPath && !isMediaFile(file.name) && !isPdfFile(file.name) && !isImageFile(file.name)) {
-            setPlayingFile(null); setPreviewFile(null); setPdfFile(null); setArchiveViewFile(null);
-            void invoke('cmd_open_file_externally', { path: localPath }).catch(() => toast.error(t('workspace.preview_failed')));
-            return;
-        }
-        const sourceFolderId = sourceFolder(file, activeFolderId);
-        const openedOwner = accountId;
-        const openedGeneration = fileLoadScopeRef.current.generation;
-        if (openedOwner) void invoke('cmd_record_file_opened', {
-            ownerId: openedOwner,
-            folderId: sourceFolderId,
-            messageId: file.id,
-            fileName: file.name,
-            fileSize: file.size,
-            mimeType: file.mime_type ?? null,
-            fileExt: file.file_ext ?? null,
-            createdAt: file.created_at ?? null,
-            encryptionState: file.encryption_state ?? 'plain',
-        }).then(() => {
-            if (fileLoadScopeRef.current.generation === openedGeneration) return queryClient.invalidateQueries({
-                queryKey: ['files', 'recents'], predicate: query => query.queryKey[query.queryKey.length - 1] === openedOwner,
-            });
-        }).catch(() => {});
-        const contextFiles = (localPath ? [file] : orderedFiles || displayedFiles).filter((f) => f.type !== 'folder');
-        const contextIndex = contextFiles.findIndex((candidate) => sameFile(candidate, file));
+    useEffect(() => {
+        const isActiveOverlayElement = (element: Element): element is HTMLElement =>
+            element instanceof HTMLElement
+            && element.isConnected
+            && !element.hasAttribute('hidden')
+            && !element.hasAttribute('data-closed')
+            && !element.closest('[hidden], [inert]');
 
-        setPreviewContextFiles(contextFiles);
-        setPreviewContextIndex(contextIndex);
+        const getOverlayZIndex = (element: HTMLElement): number => {
+            let current: HTMLElement | null = element;
+            while (current && current !== document.body && current !== document.documentElement) {
+                const z = getComputedStyle(current).zIndex;
+                if (z !== 'auto') {
+                    const parsed = Number.parseInt(z, 10);
+                    if (!Number.isNaN(parsed)) return parsed;
+                }
+                current = current.parentElement;
+            }
+            return 0;
+        };
 
-        const isMedia = isMediaFile(file.name);
-        const isPdf = isPdfFile(file.name);
-        const isArchive = isArchiveFile(file.name);
+        const handleCommandPaletteKeyDown = (event: KeyboardEvent) => {
+            if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) return;
+            if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') {
+                return;
+            }
+            if (!settings.crashReportingConsentSeen || startupModalBlocked || !settings.driveTourSeen) {
+                return;
+            }
+            const hasOpenModalState = Boolean(
+                previewFile || playingFile || pdfFile || archiveViewFile
+                || showMoveModal || showSettings || showShortcuts || showHelp
+                || supporterOfferTrigger || workspaceKeys !== null || showRemoteUpload
+                || shareFile || bulkShareLinks || renameFolder || renameFileTarget || internalDrag,
+            );
+            if (hasOpenModalState) return;
 
-        if (isArchive) {
-            setArchiveViewFile(file);
-            setPreviewFile(null);
-            setPlayingFile(null);
-            setPdfFile(null);
-        } else if (isMedia) {
-            setPlayingFile(file);
-            setPreviewFile(null);
-            setPdfFile(null);
-            setArchiveViewFile(null);
-        } else if (isPdf) {
-            setPdfFile(file);
-            setPreviewFile(null);
-            setPlayingFile(null);
-            setArchiveViewFile(null);
-        } else {
-            setPreviewFile(file);
-            setPlayingFile(null);
-            setPdfFile(null);
-            setArchiveViewFile(null);
-        }
-    };
+            const activeOverlays = Array.from(
+                document.querySelectorAll(
+                    '[role="dialog"][aria-modal="true"], [role="dialog"][data-open], [role="alertdialog"][aria-modal="true"], [role="alertdialog"][data-open], [role="menu"][data-open], [data-group-editor]',
+                ),
+            ).filter(isActiveOverlayElement);
+
+            const targetOverlay = event.target instanceof Element
+                ? event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [data-group-editor]')
+                : null;
+
+            if (showCommandPalette) {
+                const palettePopup = document.querySelector<HTMLElement>('[data-command-palette]');
+                const activePalette = palettePopup && isActiveOverlayElement(palettePopup) ? palettePopup : null;
+                const paletteZ = activePalette ? getOverlayZIndex(activePalette) : 240;
+                const hasHigherOverlay = activeOverlays.some((element) => {
+                    if (
+                        activePalette
+                        && (element === activePalette || activePalette.contains(element) || element.contains(activePalette))
+                    ) {
+                        return false;
+                    }
+                    return getOverlayZIndex(element) >= paletteZ;
+                });
+                const targetInOtherOverlay = Boolean(
+                    targetOverlay
+                    && isActiveOverlayElement(targetOverlay)
+                    && (
+                        !activePalette
+                        || (targetOverlay !== activePalette && !activePalette.contains(targetOverlay) && !targetOverlay.contains(activePalette))
+                    ),
+                );
+                if (hasHigherOverlay || targetInOtherOverlay) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setShowCommandPalette(false);
+                return;
+            }
+
+            const hasOpenDomOverlay = Boolean(
+                activeOverlays.length > 0
+                || document.querySelector('[data-base-ui-inert]')
+                || (targetOverlay && isActiveOverlayElement(targetOverlay)),
+            );
+            if (hasOpenDomOverlay) return;
+            event.preventDefault();
+            commandPaletteReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            setShowCommandPalette(true);
+        };
+        window.addEventListener('keydown', handleCommandPaletteKeyDown, { capture: true });
+        return () => window.removeEventListener('keydown', handleCommandPaletteKeyDown, { capture: true });
+    }, [
+        archiveViewFile,
+        bulkShareLinks,
+        internalDrag,
+        pdfFile,
+        playingFile,
+        previewFile,
+        renameFileTarget,
+        renameFolder,
+        settings.crashReportingConsentSeen,
+        settings.driveTourSeen,
+        shareFile,
+        showCommandPalette,
+        showHelp,
+        showMoveModal,
+        showRemoteUpload,
+        showSettings,
+        showShortcuts,
+        startupModalBlocked,
+        supporterOfferTrigger,
+        workspaceKeys,
+    ]);
 
     const navigatePreview = useCallback((step: 1 | -1) => {
         const next = getAdjacentPreview(
@@ -661,8 +801,8 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         const ids = fileIds.filter((id): id is number => typeof id === 'number');
         const files = displayedFiles.filter(file => ids.includes(file.id))
             .map(file => ({ ...file, folder_id: sourceFolder(file, activeFolderId) }));
-        if (files.length !== ids.length) return;
-        setInternalDrag({ ownerId: accountId, fileIds: ids, files, isCurrent, label: String(event.active.data.current.label || '') });
+        if (files.length === 0) return;
+        setInternalDrag({ ownerId: accountId, fileIds: files.map(f => f.id), files, isCurrent, label: String(event.active.data.current.label || '') });
     };
 
     const handleInternalDragEnd = async (event: DragEndEvent) => {
@@ -691,6 +831,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
 
             if (overKind === 'sidebar-group') {
                 const groupId = over.data.current?.groupId;
+                if (groupId === 'all') return;
                 await handleAssignFolderToGroup(draggedFolderId, typeof groupId === 'number' ? groupId : null);
                 return;
             }
@@ -782,7 +923,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         <DndContext
             key={accountId ?? 'signed-out'}
             sensors={dragSensors}
-            collisionDetection={closestCenter}
+            collisionDetection={desktopCollisionDetection}
             onDragStart={handleInternalDragStart}
             onDragCancel={() => setInternalDrag(null)}
             onDragEnd={handleInternalDragEnd}
@@ -799,20 +940,21 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
 
             <>
                 {showMoveModal && moveRequest && (
-                    <MoveToFolderModal
-                        folders={folders}
-                        fileName={moveFileTarget?.name}
-                        onClose={() => setMoveRequest(current => current === moveRequest ? null : current)}
-                        onSelect={targetFolderId => {
-                            if (moveRequest.ownerId !== accountId || !captureMutationScope()()) return;
-                            void handleMoveFiles(moveRequest.files, targetFolderId, () => {
-                                setSelectedIds([]);
-                                setMoveRequest(current => current === moveRequest ? null : current);
-                            });
-                        }}
-                        activeFolderId={sourceFolder(moveRequest.files[0], activeFolderId)}
-                        key={`move:${moveRequest.ownerId}`}
-                    />
+                    <LazyFeatureBoundary key={`move:${moveRequest.ownerId}`}>
+                        <LazyMoveToFolderModal
+                            folders={folders}
+                            fileName={moveFileTarget?.name}
+                            onClose={() => setMoveRequest(current => current === moveRequest ? null : current)}
+                            onSelect={targetFolderId => {
+                                if (moveRequest.ownerId !== accountId || !captureMutationScope()()) return;
+                                void handleMoveFiles(moveRequest.files, targetFolderId, () => {
+                                    setSelectedIds([]);
+                                    setMoveRequest(current => current === moveRequest ? null : current);
+                                });
+                            }}
+                            activeFolderId={sourceFolder(moveRequest.files[0], activeFolderId)}
+                        />
+                    </LazyFeatureBoundary>
                 )}
                 {playingFile && (
                     <LazyFeatureBoundary key={`media:${previewFileKey(playingFile)}`}>
@@ -896,7 +1038,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
             />
 
             <section aria-label={currentViewName} className="flex min-w-0 flex-1 flex-col">
-                <div className="desktop-chrome-row justify-end"><button type="button" onClick={() => setWorkspaceKeys([])} className="quiet-control flex h-8 items-center gap-2 px-3 text-ui font-medium text-app-accent hover:bg-app-hover"><Files className="h-4 w-4" />{t('workspace.title')}</button></div>
+                <div className="desktop-chrome-row justify-end"><button type="button" onClick={() => setWorkspaceKeys([])} className="quiet-control flex h-8 items-center gap-2 px-3 text-ui font-medium text-app-accent-text hover:bg-app-hover"><Files className="h-4 w-4" />{t('workspace.title')}</button></div>
                 <TopBar
                     currentFolderName={currentViewName}
                     fileCount={displayedFiles.length}
@@ -919,7 +1061,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     onSearchChange={setSearchTerm}
                     searchFilters={searchFilters}
                     onSearchFiltersChange={setSearchFilters}
-                    onSettingsClick={() => setShowSettings(true)}
+                    onSettingsClick={() => { setSettingsInitialTab('general'); setFocusSupporter(false); setShowSettings(true); }}
                     onRemoteUploadClick={() => setShowRemoteUpload(true)}
                     onNewFolderClick={() => setCreateFolderRequest((value) => value + 1)}
                     onShowShortcuts={() => setShowShortcuts(true)}
@@ -928,7 +1070,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 {!search.enabled && filteringFiles && (
                     <div className="px-3 pb-0 pt-3">
                         <h2 className="text-ui font-medium text-app-text-secondary">
-                            {displayedFiles.length.toLocaleString()} result{displayedFiles.length === 1 ? '' : 's'}{searchTerm.trim() ? <> for <span className="text-app-accent">"{searchTerm}"</span></> : null}
+                            {displayedFiles.length.toLocaleString()} result{displayedFiles.length === 1 ? '' : 's'}{searchTerm.trim() ? <> for <span className="text-app-accent-text">"{searchTerm}"</span></> : null}
                         </h2>
                     </div>
                 )}
@@ -954,10 +1096,12 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     viewMode={viewMode}
                     selectedIds={selectedIds}
                     activeFolderId={activeFolderId}
+                    activeSmartView={activeSmartView}
                     onFileClick={handleFileClick}
                     onDelete={handleDelete}
                     onDownload={(file) => queueDownload(file.id, file.name, sourceFolder(file, activeFolderId), file.size)}
                     onPreview={handlePreview}
+                    onOpenFolder={(folder) => { setActiveSmartView(null); setActiveFolderId(folder.id); }}
                     onManualUpload={handleManualUpload}
                     onFolderUpload={handleFolderUpload}
                     showFolderUpload={settings.zipFolders}
@@ -973,6 +1117,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     onTogglePinned={(file) => void updateActivityFlag(file, 'pinned')}
                     syncProgress={search.enabled ? undefined : folderSyncProgress}
                     selectionDisabled={isCrossFolderView}
+                    searchScope={searchFilters.scope}
                 />
             </section>
 
@@ -1047,13 +1192,55 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 </LazyFeatureBoundary>
             )}
 
-            {showShortcuts && <KeyboardShortcutsDialog onClose={() => setShowShortcuts(false)} />}
+            {commandPaletteRequested.current && (
+                <LazyFeatureBoundary loadingFallback={null}>
+                    <LazyCommandPalette
+                        open={showCommandPalette}
+                        onOpenChange={setShowCommandPalette}
+                        returnFocusRef={commandPaletteReturnFocusRef}
+                        folders={folders}
+                        viewMode={viewMode}
+                        sidebarCollapsed={settings.sidebarCollapsed}
+                        hasTransfers={uploadQueue.length > 0 || downloadQueue.length > 0}
+                        supporterAdFree={supporterStatus.ad_free}
+                        onSelectFolder={(id) => {
+                            setActiveSmartView(null);
+                            setActiveFolderId(id);
+                        }}
+                        onSelectSmartView={setActiveSmartView}
+                        onOpenWorkspace={() => setWorkspaceKeys([])}
+                        onOpenTransfers={() => setTransferCenterOpenRequest((value) => value + 1)}
+                        onFocusSearch={handleFocusSearch}
+                        onUpload={handleManualUpload}
+                        onRemoteUpload={() => setShowRemoteUpload(true)}
+                        onCreateFolder={() => setCreateFolderRequest((value) => value + 1)}
+                        onSync={() => void handleManualSync()}
+                        onToggleViewMode={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}
+                        onToggleSidebar={() => updateSetting('sidebarCollapsed', !settings.sidebarCollapsed)}
+                        onOpenSettings={(tab) => {
+                            setSettingsInitialTab(tab);
+                            setFocusSupporter(tab === 'license');
+                            setShowSettings(true);
+                        }}
+                        onShowShortcuts={() => setShowShortcuts(true)}
+                        onShowHelp={() => setShowHelp(true)}
+                    />
+                </LazyFeatureBoundary>
+            )}
 
-            {settingsLoaded && supporterStatus.state !== 'loading' && !settings.driveTourSeen && (
-                <DriveConceptTour
-                    onFinish={() => updateSetting('driveTourSeen', true)}
-                    onOpenHelp={() => { updateSetting('driveTourSeen', true); setShowHelp(true); }}
-                />
+            {showShortcuts && (
+                <LazyFeatureBoundary>
+                    <LazyKeyboardShortcutsDialog onClose={() => setShowShortcuts(false)} />
+                </LazyFeatureBoundary>
+            )}
+
+            {settingsLoaded && supporterStatus.state !== 'loading' && settings.crashReportingConsentSeen && !startupModalBlocked && !settings.driveTourSeen && (
+                <LazyFeatureBoundary loadingFallback={null}>
+                    <LazyDriveConceptTour
+                        onFinish={() => updateSetting('driveTourSeen', true)}
+                        onOpenHelp={() => { updateSetting('driveTourSeen', true); setShowHelp(true); }}
+                    />
+                </LazyFeatureBoundary>
             )}
 
             {showHelp && <LazyFeatureBoundary><LazyHelpCenterDialog onClose={() => setShowHelp(false)} /></LazyFeatureBoundary>}
@@ -1070,7 +1257,9 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 suppressed={
                     uploadQueue.some(item => ['pending', 'uploading', 'downloading', 'encrypting', 'verifying'].includes(item.status))
                     || downloadQueue.some(item => ['pending', 'cooldown', 'downloading', 'decrypting', 'verifying'].includes(item.status))
-                    || Boolean(previewFile || playingFile || pdfFile || archiveViewFile || showSettings || showMoveModal || shareFile || showRemoteUpload || showHelp || supporterOfferTrigger || !settings.driveTourSeen)
+                    || Boolean(previewFile || playingFile || pdfFile || archiveViewFile || showSettings || showCommandPalette || showMoveModal || shareFile || showRemoteUpload || showHelp || supporterOfferTrigger || !settings.crashReportingConsentSeen || startupModalBlocked || !settings.driveTourSeen)
+                    || Boolean(bulkShareLinks)
+                    || bulkShareLoading
                 }
                 onSupport={() => { setSettingsInitialTab('license'); setFocusSupporter(true); setShowSettings(true); }}
                 onManualDismiss={() => showSupporterOffer('ad_dismissed')}
@@ -1084,7 +1273,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                         onClose={() => setShareFile(null)}
                         folders={folders}
                         activeFolderId={activeFolderId}
-                        onOpenSettings={() => { setShareFile(null); setSettingsInitialTab('webdav'); setShowSettings(true); }}
+                        onOpenSettings={() => { setShareFile(null); setSettingsInitialTab('webdav'); setFocusSupporter(false); setShowSettings(true); }}
                     />
                 </LazyFeatureBoundary>
             )}
@@ -1101,93 +1290,31 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
             )}
 
             {renameFileTarget && (
-                <RenameFileModal
-                    fileName={renameFileTarget.name}
-                    onRename={handleRenameSubmit}
-                    onClose={() => setRenameRequest(current => current === renameRequest ? null : current)}
-                />
+                <LazyFeatureBoundary>
+                    <LazyRenameFileModal
+                        fileName={renameFileTarget.name}
+                        onRename={handleRenameSubmit}
+                        onClose={() => setRenameRequest(current => current === renameRequest ? null : current)}
+                    />
+                </LazyFeatureBoundary>
             )}
 
-            {/* Bulk Share Results Modal */}
             {bulkShareLinks && (
-                <div
-                    className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm"
-                    onClick={() => setBulkShareLinks(null)}
-                >
-                    <div
-                        className="bg-telegram-surface border border-telegram-border rounded-xl w-[500px] max-h-[70vh] shadow-2xl overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-150"
-                        onClick={e => e.stopPropagation()}
-                    >
-                        <div className="p-4 border-b border-telegram-border flex items-center justify-between">
-                            <h3 className="text-telegram-text font-medium flex items-center gap-2">
-                                <Link className="w-5 h-5 text-telegram-primary" />
-                                {i18n.t('common.action_count', { action: i18n.t('files.share_link'), count: bulkShareLinks.length })}
-                            </h3>
-                            <button onClick={() => setBulkShareLinks(null)} className="text-telegram-subtext hover:text-telegram-text">
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
-
-                        {bulkShareLoading ? (
-                            <div className="flex flex-col items-center justify-center py-16 space-y-3">
-                                <Loader2 className="w-8 h-8 text-telegram-primary animate-spin" />
-                                <p className="text-sm text-telegram-subtext">{i18n.t('navigation_copy.generating_links')}</p>
-                            </div>
-                        ) : (
-                            <div className="flex-1 overflow-y-auto p-4 space-y-2 min-h-0">
-                                {bulkShareLinks.map(({ file, link }) => {
-                                    const isCopied = bulkShareCopied.has(link);
-                                    return (
-                                        <div
-                                            key={file.id}
-                                            className="p-3 rounded-lg bg-telegram-hover/30 border border-telegram-border/30 space-y-2"
-                                        >
-                                            <p className="text-xs font-semibold text-telegram-text truncate">{file.name}</p>
-                                            <div className="flex gap-2">
-                                                <input
-                                                    type="text"
-                                                    readOnly
-                                                    value={link}
-                                                    className="flex-1 bg-telegram-bg border border-telegram-border rounded-lg px-2.5 py-1.5 text-xs text-telegram-text focus:outline-none select-all truncate"
-                                                />
-                                                <button
-                                                    onClick={() => handleCopyBulkLink(link)}
-                                                    className={`px-2.5 py-1.5 rounded-lg border flex items-center justify-center transition-all flex-shrink-0 ${
-                                                        isCopied
-                                                            ? 'bg-emerald-500 border-emerald-500 text-white'
-                                                            : 'bg-telegram-hover border-telegram-border text-telegram-text hover:bg-white/10'
-                                                    }`}
-                                                >
-                                                    {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                                                </button>
-                                                {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
-                                                    <button
-                                                        onClick={() => handleNativeShareBulkLink(file, link)}
-                                                        className="px-2.5 py-1.5 rounded-lg bg-telegram-primary/20 hover:bg-telegram-primary/30 text-telegram-primary border border-telegram-primary/30 transition-all flex items-center justify-center flex-shrink-0"
-                                                    >
-                                                        <Share2 className="w-3.5 h-3.5" />
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-
-                        <button
-                            onClick={() => setBulkShareLinks(null)}
-                            className="w-full px-4 py-2.5 border-t border-telegram-border bg-telegram-hover/20 hover:bg-telegram-hover/40 text-telegram-text text-sm font-medium transition-colors"
-                        >
-                            {i18n.t("settings.done")}
-                        </button>
-                    </div>
-                </div>
+                <LazyFeatureBoundary>
+                    <LazyBulkShareDialog
+                        links={bulkShareLinks}
+                        loading={bulkShareLoading}
+                        copiedLinks={bulkShareCopied}
+                        onCopy={handleCopyBulkLink}
+                        onNativeShare={handleNativeShareBulkLink}
+                        onClose={() => setBulkShareLinks(null)}
+                    />
+                </LazyFeatureBoundary>
             )}
                 <DragOverlay dropAnimation={null}>
                     {internalDrag && internalDrag.ownerId === accountId && (
                         <div className="flex max-w-xs items-center gap-2 rounded-lg border border-app-accent/40 bg-app-surface px-3 py-2 text-sm font-medium text-app-text shadow-2xl">
-                            <Files className="h-4 w-4 shrink-0 text-app-accent" />
+                            <Files className="h-4 w-4 shrink-0 text-app-accent-text" />
                             <span className="truncate">{internalDrag.label}</span>
                             {internalDrag.fileIds.length > 1 && (
                                 <span className="rounded-full bg-app-accent px-1.5 py-0.5 text-[10px] font-bold text-app-accent-contrast">

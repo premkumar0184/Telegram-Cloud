@@ -137,3 +137,57 @@ for (const [language, expected] of [['en', 'Sponsored — View offer'], ['es', '
     expect(await nativeCalls(page, 'cmd_begin_supporter_checkout')).toHaveLength(0);
   });
 }
+
+test('DesktopAdBanner enforces postMessage origin/source/userActivation and reacts to loaded/failed status', async ({ page }) => {
+  await desktopFixture(page, { supporterState: 'inactive', settings: { supporterPromptLastShownAt: Date.now() } });
+  await page.route('http://localhost:14201/ad-banner*', route => route.fulfill({
+    status: 200,
+    contentType: 'text/html',
+    body: `<!doctype html>
+      <html><body>
+        <button id="visit" onclick="parent.postMessage({ type: 'telegram-drive:ad-link', url: 'https://sponsor.example.com/offer' }, '*')">Visit offer</button>
+        <button id="fail" onclick="parent.postMessage({ type: 'telegram-drive:ad-banner-status', status: 'failed' }, '*')">Fail ad</button>
+        <script>
+          window.addEventListener('message', (e) => {
+            if (e.data === 'send-unactivated-link') {
+              parent.postMessage({ type: 'telegram-drive:ad-link', url: 'https://unactivated.example.com/' }, '*');
+            }
+          });
+          parent.postMessage({ type: 'telegram-drive:ad-banner-status', status: 'loaded' }, '*');
+        </script>
+      </body></html>`,
+  }));
+
+  await page.goto('/');
+  const banner = page.getByRole('complementary', { name: /Sponsored advertisement/ });
+  await expect(banner).toBeVisible({ timeout: 30_000 });
+  const iframe = banner.locator('iframe');
+  await expect(iframe).toHaveClass(/opacity-100/);
+  await expect(banner).toContainText('Closes in');
+
+  // Forged top-window postMessage (wrong origin and source) is ignored
+  await page.evaluate(() => {
+    window.postMessage({ type: 'telegram-drive:ad-link', url: 'https://forged.example.com/' }, '*');
+  });
+  expect(await nativeCalls(page, 'plugin:shell|open')).toHaveLength(0);
+
+  // Valid origin/source without active userActivation is ignored
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => ({ isActive: false, hasBeenActive: false }) });
+    const frame = document.querySelector('iframe[src*="/ad-banner"]') as HTMLIFrameElement;
+    frame.contentWindow?.postMessage('send-unactivated-link', '*');
+  });
+  await expect.poll(async () => (await nativeCalls(page, 'plugin:shell|open')).length).toBe(0);
+
+  // Valid user-activated click inside iframe opens https sponsor destination
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => ({ isActive: true, hasBeenActive: true }) });
+  });
+  const adFrame = page.frameLocator('iframe[src*="/ad-banner"]');
+  await adFrame.locator('#visit').click();
+  await expect.poll(async () => (await nativeCalls(page, 'plugin:shell|open')).map((c: any) => c.args.path)).toContain('https://sponsor.example.com/offer');
+
+  // status: 'failed' switches banner to fallback card
+  await adFrame.locator('#fail').click();
+  await expect(banner.getByRole('button', { name: /browser/i })).toBeVisible();
+});

@@ -1,4 +1,4 @@
-import { useModalFocus } from '../../../hooks/useModalFocus';
+import { isTopModal, useModalFocus } from '../../../hooks/useModalFocus';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, File, Maximize, Scan, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -81,8 +81,9 @@ export function PreviewModal({
     const [progress, setProgress] = useState(0);
     const [error, setError] = useState<string | null>(null);
     const latestRequestRef = useRef(0);
-    const currentFileIdRef = useRef(file.id);
-    currentFileIdRef.current = file.id;
+    const previewKey = `${activeFolderId ?? 'home'}:${file.id}:${localPath ?? ''}`;
+    const currentPreviewKeyRef = useRef(previewKey);
+    currentPreviewKeyRef.current = previewKey;
     const imagePreview = isImageFile(file.name);
     const heicPreview = !isAndroidPlatform && /\.hei[cf]$/i.test(file.name);
     const imageViewportRef = useRef<HTMLDivElement>(null);
@@ -410,12 +411,16 @@ export function PreviewModal({
 
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || !isTopModal(viewerRef.current)) {
+                return;
+            }
             const target = event.target as HTMLElement;
             if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
                 return;
             }
 
             const key = event.key.toLowerCase();
+            const isRtl = document.documentElement.dir === 'rtl';
             if (imagePreview && (event.key === '+' || event.key === '=')) {
                 event.preventDefault();
                 zoomImageTo(imageTransformRef.current.zoom * IMAGE_ZOOM_STEP);
@@ -435,10 +440,16 @@ export function PreviewModal({
                 else if (event.key === 'ArrowLeft') panImageBy(amount, 0);
                 else if (event.key === 'ArrowDown') panImageBy(0, -amount);
                 else if (event.key === 'ArrowUp') panImageBy(0, amount);
-            } else if (event.key === 'ArrowRight' || key === 'l') {
+            } else if (event.key === 'ArrowRight') {
+                event.preventDefault();
+                (isRtl ? onPrev : onNext)?.();
+            } else if (event.key === 'ArrowLeft') {
+                event.preventDefault();
+                (isRtl ? onNext : onPrev)?.();
+            } else if (key === 'l') {
                 event.preventDefault();
                 onNext?.();
-            } else if (event.key === 'ArrowLeft' || key === 'j') {
+            } else if (key === 'j') {
                 event.preventDefault();
                 onPrev?.();
             } else if (event.key === 'Escape') {
@@ -452,9 +463,10 @@ export function PreviewModal({
     }, [onClose, onNext, onPrev, imagePreview, zoomImageTo, fitImage, showActualImageSize, panImageBy]);
 
     return (
-        <div ref={viewerRef} role="dialog" aria-modal="true" aria-label={file.name} className="viewer-overlay fixed inset-0 z-[150] flex items-center justify-center p-4" onClick={onClose}>
-            <div className="relative flex max-h-screen w-full max-w-5xl flex-col items-center justify-center" onClick={(event) => event.stopPropagation()}>
+        <div ref={viewerRef} role="dialog" aria-modal="true" aria-label={file.name} tabIndex={-1} className="viewer-overlay fixed inset-0 z-[200] flex items-center justify-center p-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1rem+env(safe-area-inset-bottom,0px))]" onClick={onClose}>
+            <div className="relative flex max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full max-w-5xl flex-col items-center justify-center gap-2" onClick={(event) => event.stopPropagation()}>
                 <button
+                    type="button"
                     onClick={onPrev}
                     disabled={!onPrev}
                     className="viewer-navigation absolute start-2 top-1/2 z-20 -translate-y-1/2 disabled:pointer-events-none disabled:opacity-0"
@@ -465,6 +477,7 @@ export function PreviewModal({
                 </button>
 
                 <button
+                    type="button"
                     onClick={onNext}
                     disabled={!onNext}
                     className="viewer-navigation absolute end-2 top-1/2 z-20 -translate-y-1/2 disabled:pointer-events-none disabled:opacity-0"
@@ -474,17 +487,29 @@ export function PreviewModal({
                     <ChevronRight className="h-5 w-5 rtl:rotate-180" />
                 </button>
 
-                <button
-                    onClick={onClose}
-                    className="viewer-control absolute -top-10 end-0 z-20 border border-white/10 bg-black/55"
-                    title={i18n.t("common.close")}
-                    aria-label={i18n.t('viewer.close_preview')}
-                >
-                    <X className="h-4 w-4" />
-                </button>
+                <div className="flex w-full shrink-0 items-center justify-end gap-2">
+                    {heicPreview && (
+                        <div className="viewer-toolbar mx-auto flex-wrap text-white">
+                            <button type="button" className="viewer-control playback-action" onClick={() => {
+                                void (localPath ? Promise.resolve(localPath) : invoke<string>('cmd_get_preview', {messageId: file.id, folderId: activeFolderId}))
+                                    .then(path => invoke('cmd_open_file_externally', {path})).catch(error => setError(userFacingError(error, t)));
+                            }}>{t('viewer.open_external')}</button>
+                            {onDownload && <button type="button" className="viewer-control playback-action" onClick={onDownload}>{t('files.download')}</button>}
+                        </div>
+                    )}
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="viewer-control shrink-0 border border-white/10 bg-black/55"
+                        title={i18n.t("common.close")}
+                        aria-label={i18n.t('viewer.close_preview')}
+                    >
+                        <X className="h-4 w-4" />
+                    </button>
+                </div>
 
                 {error && (
-                    <div className="viewer-panel max-w-md border-app-danger/25 bg-app-danger/10 p-4 text-app-danger">
+                    <div role="alert" className="viewer-panel max-w-md !border-app-danger/30 p-4 text-app-danger">
                         <p className="text-ui font-semibold">{i18n.t('viewer.preview_error')}</p>
                         <p className="mt-1 text-metadata leading-relaxed">{error}</p>
                     </div>
@@ -493,7 +518,7 @@ export function PreviewModal({
                 {!error && imagePreview && (
                     <div
                         ref={imageViewportRef}
-                        className={`viewer-panel relative flex h-[85vh] w-full items-center justify-center ${imageTransform.zoom > 1 ? (imageInteracting ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'}`}
+                        className={`viewer-panel relative flex h-[min(85vh,calc(100dvh-9rem))] w-full items-center justify-center ${imageTransform.zoom > 1 ? (imageInteracting ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'}`}
                         style={{ touchAction: 'none', overscrollBehavior: 'contain' }}
                         onWheel={handleImageWheel}
                         onPointerDown={handleImagePointerDown}
@@ -511,14 +536,19 @@ export function PreviewModal({
                                 aria-hidden="true"
                                 draggable={false}
                                 onError={() => {
+                                    const failedRequestId = latestRequestRef.current;
+                                    const failedPreviewKey = previewKey;
                                     if (!localPath) forgetThumbnail(file.id, activeFolderId);
-                                    setThumbnailSrc(null);
+                                    if (failedRequestId === latestRequestRef.current && currentPreviewKeyRef.current === failedPreviewKey) {
+                                        setThumbnailSrc(null);
+                                    }
                                 }}
                             />
                         )}
 
                         {fullSrc && (
                             <img
+                                key={previewKey}
                                 ref={fullImageRef}
                                 src={fullSrc}
                                 decoding="async"
@@ -533,9 +563,10 @@ export function PreviewModal({
                                 alt={file.name}
                                 onLoad={(event) => {
                                     const image = event.currentTarget;
-                                    const loadedFileId = file.id;
+                                    const loadedRequestId = latestRequestRef.current;
+                                    const loadedPreviewKey = previewKey;
                                     const reveal = () => {
-                                        if (currentFileIdRef.current !== loadedFileId) return;
+                                        if (latestRequestRef.current !== loadedRequestId || currentPreviewKeyRef.current !== loadedPreviewKey) return;
                                         setFullReady(true);
                                         setLoading(false);
                                         setProgress(100);
@@ -547,9 +578,13 @@ export function PreviewModal({
                                     }
                                 }}
                                 onError={() => {
+                                    const failedRequestId = latestRequestRef.current;
+                                    const failedPreviewKey = previewKey;
                                     if (!localPath) forgetPreview(file.id, activeFolderId);
-                                    setError(i18n.t('viewer.image_render_failed'));
-                                    setLoading(false);
+                                    if (failedRequestId === latestRequestRef.current && currentPreviewKeyRef.current === failedPreviewKey) {
+                                        setError(i18n.t('viewer.image_render_failed'));
+                                        setLoading(false);
+                                    }
                                 }}
                             />
                         )}
@@ -573,7 +608,7 @@ export function PreviewModal({
                                 </button>
                                 <button
                                     type="button"
-                                    className="min-w-14 rounded-md px-1.5 text-[11px] tabular-nums text-white/80 hover:bg-white/10"
+                                    className="min-w-14 rounded-control px-1.5 text-[11px] tabular-nums text-white/80 hover:bg-white/10"
                                     onClick={fitImage}
                                     title={t('common.fit_image_shortcut')}
                                     aria-label={`${t('common.current_zoom', { percent: Math.round(imageTransform.zoom * 100) })}. ${t('common.fit_image')}`}
@@ -618,7 +653,7 @@ export function PreviewModal({
                                 <p className="text-metadata">{i18n.t('viewer.loading_preview')}</p>
                                 {progress > 0 && (
                                     <div className="h-1 w-32 overflow-hidden rounded-full bg-white/15" aria-label={`${progress}%`}>
-                                        <div className="h-full rounded-full bg-telegram-primary transition-[width] duration-200" style={{ width: `${progress}%` }} />
+                                        <div className="h-full rounded-full bg-app-accent transition-[width] duration-200" style={{ width: `${progress}%` }} />
                                     </div>
                                 )}
                             </div>
@@ -628,24 +663,17 @@ export function PreviewModal({
 
                 {!error && !imagePreview && !loading && fullSrc && (
                     <div className="viewer-panel max-w-md p-6 text-center text-white">
-                        <File className="mx-auto mb-3 h-10 w-10 text-app-accent" />
+                        <File className="mx-auto mb-3 h-10 w-10 text-app-accent-text" aria-hidden="true" />
                         <h3 className="truncate text-app-title font-medium" title={file.name}>{file.name}</h3>
-                        <p className="mt-2 text-ui text-white/60">{i18n.t('viewer.preview_unsupported')}</p>
-                        <p className="mt-4 text-badge text-white/40">{i18n.t('viewer.file_type')} {file.name.split('.').pop()}</p>
+                        <p className="mt-2 text-ui text-white/70">{i18n.t('viewer.preview_unsupported')}</p>
+                        <p className="mt-4 text-badge text-white/70">{i18n.t('viewer.file_type')} {file.name.split('.').pop()}</p>
                     </div>
                 )}
 
-                {heicPreview && <div className="viewer-toolbar absolute -top-12 flex gap-2 text-white">
-                    <button type="button" className="viewer-control" onClick={() => {
-                        void (localPath ? Promise.resolve(localPath) : invoke<string>('cmd_get_preview', {messageId: file.id, folderId: activeFolderId}))
-                            .then(path => invoke('cmd_open_file_externally', {path})).catch(error => setError(userFacingError(error, t)));
-                    }}>{t('viewer.open_external')}</button>
-                    {onDownload && <button type="button" className="viewer-control" onClick={onDownload}>{t('files.download')}</button>}
-                </div>}
-                <div className="viewer-toolbar absolute -bottom-11 max-w-[min(80vw,40rem)] px-3 py-1.5 text-metadata text-white/70">
+                <div className="viewer-toolbar shrink-0 max-w-[min(80vw,40rem)] px-3 py-1.5 text-metadata text-white/75">
                     <span className="min-w-0 truncate" title={file.name}>{file.name}</span>
                     {typeof currentIndex === 'number' && typeof totalItems === 'number' && totalItems > 0 && (
-                        <span className="ms-2 shrink-0 tabular-nums text-white/45">{currentIndex + 1}/{totalItems}</span>
+                        <span className="ms-2 shrink-0 tabular-nums text-white/70">{currentIndex + 1}/{totalItems}</span>
                     )}
                 </div>
             </div>

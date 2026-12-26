@@ -58,7 +58,7 @@ export function AuthSetupStep({
   return (
     <motion.form key="setup" data-ui-motion initial={reducedMotion ? false : { x: 20, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={transition(160)} onSubmit={onSubmit} className="space-y-4">
       <div className="rounded-container border border-app-accent/20 bg-app-accent/5 p-4 text-center">
-        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-app-selected text-app-accent"><QrCode className="h-5 w-5" /></div>
+        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-app-selected text-app-accent-text"><QrCode className="h-5 w-5" /></div>
         <h2 className="mt-3 text-sm font-semibold text-app-text">{t('auth_copy.qr_title')}</h2>
         <p className="mt-1 text-xs leading-5 text-app-text-secondary">{t('auth_copy.qr_description')}</p>
       </div>
@@ -121,16 +121,17 @@ export function AuthMethodStep({
   onQrLogin,
   onBack,
 }: AuthMethodStepProps) {
+  useTranslation();
   const { reducedMotion, transition } = useMotionPolicy();
   return (
     <motion.div key="phone" data-ui-motion initial={reducedMotion ? false : { x: 20, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={transition(160)} className="space-y-5">
       {!isMobile && (
-        <div className="quiet-control flex overflow-hidden border border-app-border bg-app-surface-sunken/40 p-0.5">
-          <button type="button" onClick={onSelectPhone} className={`quiet-control order-2 flex h-8 flex-1 items-center justify-center gap-2 text-metadata font-medium ${loginMethod === 'phone' ? 'bg-app-surface-raised text-app-text shadow-sm' : 'text-app-text-secondary hover:text-app-text'}`}>
-            <Phone className="w-4 h-4" /> {i18n.t("auth.phone_number")}
-          </button>
-          <button type="button" onClick={onSelectQr} className={`quiet-control order-1 flex h-8 flex-1 items-center justify-center gap-2 text-metadata font-medium ${loginMethod === 'qr' ? 'bg-app-surface-raised text-app-text shadow-sm' : 'text-app-text-secondary hover:text-app-text'}`}>
+        <div className="flex overflow-hidden rounded-control border border-app-border bg-app-surface-sunken/40 p-0.5">
+          <button type="button" aria-pressed={loginMethod === 'qr'} onClick={onSelectQr} className={`quiet-control flex h-8 flex-1 items-center justify-center gap-2 text-metadata font-medium ${loginMethod === 'qr' ? 'bg-app-surface-raised text-app-text shadow-sm' : 'text-app-text-secondary hover:text-app-text'}`}>
             <QrCode className="w-4 h-4" /> {i18n.t("auth.qr_code")}
+          </button>
+          <button type="button" aria-pressed={loginMethod === 'phone'} onClick={onSelectPhone} className={`quiet-control flex h-8 flex-1 items-center justify-center gap-2 text-metadata font-medium ${loginMethod === 'phone' ? 'bg-app-surface-raised text-app-text shadow-sm' : 'text-app-text-secondary hover:text-app-text'}`}>
+            <Phone className="w-4 h-4" /> {i18n.t("auth.phone_number")}
           </button>
         </div>
       )}
@@ -161,14 +162,14 @@ export function AuthMethodStep({
           {qrUrl && (
             <>
               <div className="rounded-container bg-white p-3 shadow-[var(--shadow-raised)]">
-                <QRCodeSVG value={qrUrl} size={200} level="M" bgColor="#ffffff" fgColor="#000000" />
+                <QRCodeSVG value={qrUrl} size={200} level="M" bgColor="#ffffff" fgColor="#000000" title={i18n.t("auth.qr_code")} aria-label={i18n.t("auth.qr_code")} />
               </div>
               <div className="text-center space-y-1">
                 <p className="text-ui text-app-text">{i18n.t("auth.scan_qr")}</p>
                 <p className="text-metadata text-app-text-tertiary">{i18n.t('auth_copy.qr_path')}</p>
               </div>
               {qrPolling && (
-                <div className="flex items-center gap-2 text-metadata text-app-accent">
+                <div className="flex items-center gap-2 text-metadata text-app-accent-text">
                   <div className="h-3 w-3 animate-spin rounded-full border-2 border-app-border border-t-app-accent" /> {i18n.t("auth.waiting_for_scan")}
                 </div>
               )}
@@ -281,7 +282,7 @@ export function AuthPasswordStep({ password, loading, onPasswordChange, onSubmit
     <motion.form key="password" data-ui-motion initial={reducedMotion ? false : { x: 20, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={transition(160)} onSubmit={onSubmit} className="space-y-5">
       <div className="space-y-2">
         <div className="mb-4 rounded-control border border-app-accent/20 bg-app-selected p-3">
-          <p className="text-center text-metadata text-app-accent">{i18n.t("auth.two_factor_enabled")}</p>
+          <p className="text-center text-metadata text-app-accent-text">{i18n.t("auth.two_factor_enabled")}</p>
         </div>
         <label htmlFor="telegram-cloud-password" className="auth-label">{i18n.t("auth.cloud_password")}</label>
         <div className="relative">

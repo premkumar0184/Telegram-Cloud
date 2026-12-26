@@ -2,7 +2,6 @@ import {useTranslation} from 'react-i18next';
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { X, ChevronLeft, ChevronRight, AlertTriangle, Loader2, RefreshCw, StopCircle, Maximize2, Minimize2, Volume2, VolumeX, Volume1, Play, Activity, Trash2, Zap } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { toast } from 'sonner';
 import type Hls from 'hls.js';
 import { TelegramFile, StreamingQuality, TranscodePrepareResult, TranscodeJobPhase, TranscodeCapabilities, MasterPlaylistInfo, qualityLabel, HLS_QUALITIES } from '../../../types';
@@ -11,9 +10,15 @@ import { QualitySelector } from '../../shared/QualitySelector';
 import { FfmpegInstallNotice } from '../../shared/FfmpegInstallNotice';
 import { buildAuthenticatedHlsUrl } from '../../../services/hlsPlayback';
 import { shouldHandleMediaShortcut } from '../../../services/mediaKeyboard';
+import { isTopModal, useModalFocus } from '../../../hooks/useModalFocus';
+import { useMediaFullscreen } from './useMediaFullscreen';
 import type { DesktopPlayback } from '../../../hooks/useDesktopPlayback';
 import { PlaybackControls } from '../playback/PlaybackControls';
 import i18n from '../../../i18n';
+
+const KBD_CLS = 'px-1 py-0.5 rounded bg-white/10 text-white/70 text-[9px] font-mono';
+const NAV_CLS = 'viewer-navigation absolute top-1/2 z-10 -translate-y-1/2 disabled:pointer-events-none disabled:opacity-0';
+const OVERLAY_CLS = 'flex flex-col items-center gap-4 text-white absolute inset-0 bg-black/80 z-10';
 
 interface AdaptiveMediaPlayerProps {
     file: TelegramFile;
@@ -223,15 +228,20 @@ export function AdaptiveMediaPlayer({
     const hlsRef = useRef<Hls | null>(null);
     const hlsVideoRef = useRef<HTMLVideoElement>(null);
     const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const transcodeGenRef = useRef(0);
     const savedTimeRef = useRef<number>(0);
     const hlsQualityRef = useRef<StreamingQuality | null>(null);
     const streamTokenRef = useRef<string>('');
     const currentJobIdRef = useRef<string | null>(null);
     const streamBaseRef = useRef<string>('');
+    const overlayRef = useRef<HTMLDivElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
     const getActiveVideo = useCallback(() => containerRef.current?.querySelector('video') ?? null, []);
-    const [isFullscreen, setIsFullscreen] = useState(false);
-    const isFullscreenRef = useRef(false);
+    const { isFullscreen, exitFullscreen, toggleFullscreen, handleModalEscape, handleClose } = useMediaFullscreen({
+        getFullscreenElement: () => getActiveVideo() ?? containerRef.current,
+        onClose,
+        preferDom: true,
+    });
     // HLS video ready flag for retry-safe attach
     const [hlsVideoReady, setHlsVideoReady] = useState(false);
     // Callback ref: fires when HLS video element mounts
@@ -468,11 +478,28 @@ export function AdaptiveMediaPlayer({
             });
     }, []);
 
+    const clearPoll = () => {
+        if (pollTimerRef.current) {
+            clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+        }
+    };
+    const destroyHls = () => {
+        hlsRef.current?.destroy();
+        hlsRef.current = null;
+    };
+    const failHls = (q: StreamingQuality, msg: string) => {
+        setHlsPhase('failed');
+        setHlsError(msg);
+        setHlsVariantStates(prev => ({ ...prev, [q]: 'failed' }));
+    };
+
     // ── Poll transcode status ────────────────────────────────────────
-    const pollTranscodeStatus = useCallback((jobId: string, quality: StreamingQuality) => {
-        if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+    const pollTranscodeStatus = useCallback((jobId: string, quality: StreamingQuality, gen: number) => {
+        clearPoll();
 
         pollTimerRef.current = setInterval(async () => {
+            if (gen !== transcodeGenRef.current) return clearPoll();
             try {
                 const status = await invoke<{
                     job_id: string;
@@ -481,42 +508,33 @@ export function AdaptiveMediaPlayer({
                     error: string | null;
                     playlist_url: string | null;
                 }>('cmd_get_transcode_status', { jobId });
+                if (gen !== transcodeGenRef.current) return clearPoll();
 
                 log('cmd_get_transcode_status result', { jobId, status: status.status, progress: status.progress });
 
-                const q = quality;
                 switch (status.status) {
                     case 'caching':
-                        setHlsPhase('caching');
-                        setHlsProgress(status.progress);
-                        break;
                     case 'transcoding':
-                        setHlsPhase('transcoding');
+                        setHlsPhase(status.status);
                         setHlsProgress(status.progress);
                         break;
                     case 'ready':
-                        if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+                        clearPoll();
                         setHlsPhase('ready');
                         setHlsProgress(1);
                         if (status.playlist_url) {
-                            const fullUrl = buildAuthenticatedHlsUrl(streamUrl, status.playlist_url);
-                            setHlsPlaylistUrl(fullUrl);
+                            setHlsPlaylistUrl(buildAuthenticatedHlsUrl(streamUrl, status.playlist_url));
+                            setHlsVariantStates(prev => ({ ...prev, [quality]: 'ready' }));
                         } else {
-                            setHlsPhase('failed');
-                            setHlsError('The transcode completed without a playable HLS playlist');
-                            setHlsVariantStates(prev => ({ ...prev, [q]: 'failed' }));
-                            break;
+                            failHls(quality, 'The transcode completed without a playable HLS playlist');
                         }
-                        setHlsVariantStates(prev => ({ ...prev, [q]: 'ready' }));
                         break;
                     case 'error':
-                        if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-                        setHlsPhase('failed');
-                        setHlsError(status.error || 'Transcode failed');
-                        setHlsVariantStates(prev => ({ ...prev, [q]: 'failed' }));
+                        clearPoll();
+                        failHls(quality, status.error || 'Transcode failed');
                         break;
                     case 'cancelled':
-                        if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+                        clearPoll();
                         setHlsPhase('idle');
                         break;
                 }
@@ -529,6 +547,8 @@ export function AdaptiveMediaPlayer({
     // ── Start HLS transcode for a quality ───────────────────────────
     const startTranscode = useCallback(async (quality: StreamingQuality) => {
         if (quality === 'original' || !HLS_QUALITIES.includes(quality)) return;
+        const gen = ++transcodeGenRef.current;
+        clearPoll();
 
         log('startTranscode', { quality, activeFolderId, messageId: file.id });
 
@@ -550,10 +570,7 @@ export function AdaptiveMediaPlayer({
         abortMse();
 
         // Destroy existing HLS instance
-        if (hlsRef.current) {
-            hlsRef.current.destroy();
-            hlsRef.current = null;
-        }
+        destroyHls();
 
         try {
             // Use activeFolderId instead of file.folder_id so we resolve the correct peer
@@ -562,6 +579,7 @@ export function AdaptiveMediaPlayer({
                 folderId: activeFolderId,
                 quality,
             });
+            if (gen !== transcodeGenRef.current) return;
 
             log('cmd_prepare_transcoded_stream result', transcodePreparation);
 
@@ -574,26 +592,37 @@ export function AdaptiveMediaPlayer({
                     log('hlsPlaylistUrl', fullUrl);
                     setHlsPlaylistUrl(fullUrl);
                 } else {
-                    setHlsPhase('failed');
-                    setHlsError('The cached transcode has no playable HLS playlist');
-                    setHlsVariantStates(prev => ({ ...prev, [quality]: 'failed' }));
+                    failHls(quality, 'The cached transcode has no playable HLS playlist');
                 }
             } else if (transcodePreparation.status === 'error') {
-                setHlsPhase('failed');
-                setHlsError(transcodePreparation.error || 'Transcode failed to start');
-                setHlsVariantStates(prev => ({ ...prev, [quality]: 'failed' }));
+                failHls(quality, transcodePreparation.error || 'Transcode failed to start');
             } else {
                 currentJobIdRef.current = transcodePreparation.job_id;
                 setHlsVariantStates(prev => ({ ...prev, [quality]: 'preparing' }));
-                pollTranscodeStatus(transcodePreparation.job_id, quality);
+                pollTranscodeStatus(transcodePreparation.job_id, quality, gen);
             }
         } catch (error: unknown) {
+            if (gen !== transcodeGenRef.current) return;
             log('startTranscode error', String(error));
-            setHlsPhase('failed');
-            setHlsError(String(error));
-            setHlsVariantStates(prev => ({ ...prev, [quality]: 'failed' }));
+            failHls(quality, String(error));
         }
     }, [file.id, activeFolderId, mseVideoRef, pollTranscodeStatus, abortMse, log, streamUrl]);
+
+    const resetHlsState = useCallback(() => {
+        transcodeGenRef.current += 1;
+        clearPoll();
+        destroyHls();
+        hlsQualityRef.current = null;
+        playbackConfirmedRef.current = false;
+        setPlaybackConfirmed(false);
+        setOriginalPlaybackError(null);
+        setPlaybackMode('original');
+        setHlsPhase('idle');
+        setHlsQuality(null);
+        setHlsPlaylistUrl(null);
+        setHlsError(null);
+        setHlsVideoReady(false);
+    }, []);
 
     // ── Handle quality change ────────────────────────────────────────
     const handleQualityChange = useCallback((quality: StreamingQuality) => {
@@ -603,29 +632,8 @@ export function AdaptiveMediaPlayer({
         setQuality(quality);
 
         if (quality === 'original') {
-            // Clean up HLS if switching back from transcode mode
-            if (hlsRef.current) {
-                hlsRef.current.destroy();
-                hlsRef.current = null;
-            }
-            if (pollTimerRef.current) {
-                clearInterval(pollTimerRef.current);
-                pollTimerRef.current = null;
-            }
-            hlsQualityRef.current = null;
+            resetHlsState();
             currentJobIdRef.current = null;
-            playbackConfirmedRef.current = false;
-            setPlaybackConfirmed(false);
-            setOriginalPlaybackError(null);
-            setPlaybackMode('original');
-            setHlsPhase('idle');
-            setHlsQuality(null);
-            setHlsPlaylistUrl(null);
-            setHlsError(null);
-            setHlsVideoReady(false);
-            // Force re-init of the MSE pipeline by bumping restartNonce.
-            // This causes useAdaptiveStreaming to reinitialize with a new streamUrl.
-            log('Switching back to original — restarting MSE pipeline');
             setRestartNonce(n => n + 1);
         } else if (transcodeCapabilities?.available) {
             // FFmpeg available — start real transcode for HLS playback
@@ -635,90 +643,7 @@ export function AdaptiveMediaPlayer({
             log('FFmpeg unavailable, using throttle mode for', quality);
         }
         // If FFmpeg not available: setQuality already applied the bandwidth throttle
-    }, [setQuality, startTranscode, transcodeCapabilities, playbackMode, log]);
-
-    // ── Fullscreen helpers (DOM/video fullscreen first, Tauri fallback) ──
-    const enterFullscreen = useCallback(async () => {
-        // Try DOM/video fullscreen first
-        let fullscreenSuccess = false;
-        try {
-            const video = getActiveVideo();
-            if (video && typeof video.requestFullscreen === 'function') {
-                await video.requestFullscreen({ navigationUI: 'hide' });
-                fullscreenSuccess = true;
-            } else if (containerRef.current) {
-                await containerRef.current.requestFullscreen({ navigationUI: 'hide' });
-                fullscreenSuccess = true;
-            }
-        } catch { /* DOM fullscreen not supported or denied */ }
-        // Fall back to Tauri window fullscreen if DOM fullscreen failed
-        if (!fullscreenSuccess) {
-            try {
-                await getCurrentWindow().setFullscreen(true);
-            } catch {}
-        }
-        setIsFullscreen(true);
-    }, [getActiveVideo]);
-
-    const exitFullscreen = useCallback(async () => {
-        if (document.fullscreenElement) {
-            await document.exitFullscreen().catch(() => {});
-        }
-        try {
-            await getCurrentWindow().setFullscreen(false);
-        } catch {}
-        setIsFullscreen(false);
-    }, []);
-
-    const toggleFullscreen = useCallback(async () => {
-        if (isFullscreenRef.current) {
-            await exitFullscreen();
-        } else {
-            await enterFullscreen();
-        }
-    }, [enterFullscreen, exitFullscreen]);
-
-    // Sync isFullscreen ref (avoids re-registering event listeners on every toggle)
-    useEffect(() => {
-        isFullscreenRef.current = isFullscreen;
-    }, [isFullscreen]);
-
-    // Sync isFullscreen from both Tauri window + DOM fullscreen sources.
-    // isFullscreen is true if EITHER source reports fullscreen.
-    useEffect(() => {
-        let mounted = true;
-        let unlistenFn: (() => void) | undefined;
-
-        // Track each source independently so we can OR them
-        let tauriFs = false;
-        let domFs = false;
-        const sync = () => { if (mounted) setIsFullscreen(tauriFs || domFs); };
-
-        const attach = async () => {
-            const dispose = await getCurrentWindow().onResized(async () => {
-                if (!mounted) return;
-                try {
-                    tauriFs = await getCurrentWindow().isFullscreen();
-                    sync();
-                } catch {}
-            });
-            if (mounted) unlistenFn = dispose;
-            else dispose();
-        };
-        void attach().catch(() => {});
-
-        const onFsChange = () => {
-            domFs = !!document.fullscreenElement;
-            sync();
-        };
-        document.addEventListener('fullscreenchange', onFsChange);
-
-        return () => {
-            mounted = false;
-            unlistenFn?.();
-            document.removeEventListener('fullscreenchange', onFsChange);
-        };
-    }, []);
+    }, [setQuality, startTranscode, transcodeCapabilities, playbackMode, log, resetHlsState]);
 
     // ── Initialize hls.js when playlist is ready ─────────────────────
     useEffect(() => {
@@ -842,45 +767,21 @@ export function AdaptiveMediaPlayer({
         return () => {
             disposed = true;
             removeNativeListeners?.();
-            const activeHls = hlsRef.current;
-            if (activeHls) {
-                hlsRef.current = null;
-                activeHls.destroy();
-            }
+            destroyHls();
         };
     }, [playbackMode, hlsPlaylistUrl, hlsPhase, hlsVideoReady, log]);
 
     // ── Cancel ongoing transcode ─────────────────────────────────────
     const cancelTranscode = useCallback(async () => {
-        log('cancelTranscode');
         const jobId = currentJobIdRef.current;
         if (jobId) {
             try { await invoke('cmd_cancel_transcode', { jobId }); } catch {}
             currentJobIdRef.current = null;
         }
-        if (pollTimerRef.current) {
-            clearInterval(pollTimerRef.current);
-            pollTimerRef.current = null;
-        }
-        if (hlsRef.current) {
-            hlsRef.current.destroy();
-            hlsRef.current = null;
-        }
-        hlsQualityRef.current = null;
-        playbackConfirmedRef.current = false;
-        setPlaybackConfirmed(false);
-        setOriginalPlaybackError(null);
-        setPlaybackMode('original');
-        setHlsPhase('idle');
-        setHlsQuality(null);
-        setHlsPlaylistUrl(null);
-        setHlsError(null);
-        setHlsVideoReady(false);
+        resetHlsState();
         setQuality('original');
-        // Force re-init of the MSE pipeline
-        log('cancelTranscode — restarting MSE pipeline');
         setRestartNonce(n => n + 1);
-    }, [setQuality, log]);
+    }, [setQuality, resetHlsState]);
 
     // ── Retry failed transcode ───────────────────────────────────────
     const retryTranscode = useCallback(() => {
@@ -890,33 +791,24 @@ export function AdaptiveMediaPlayer({
     // ── Cleanup ──────────────────────────────────────────────────────
     useEffect(() => {
         return () => {
-            if (hlsRef.current) {
-                hlsRef.current.destroy();
-                hlsRef.current = null;
-            }
-            if (pollTimerRef.current) {
-                clearInterval(pollTimerRef.current);
-                pollTimerRef.current = null;
-            }
+            transcodeGenRef.current += 1;
+            destroyHls();
+            clearPoll();
         };
     }, []);
+
+    useModalFocus(overlayRef, handleModalEscape);
 
     // ── Keyboard shortcuts ───────────────────────────────────────────
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (!shouldHandleMediaShortcut(e)) return;
+            if (!shouldHandleMediaShortcut(e) || !isTopModal(overlayRef.current)) return;
             const key = e.key.toLowerCase();
-            if (e.key === 'ArrowRight' || key === 'l') { e.preventDefault(); onNext?.(); }
-            else if (e.key === 'ArrowLeft' || key === 'j') { e.preventDefault(); onPrev?.(); }
-            else if (e.key === 'Escape') {
-                e.preventDefault();
-                // Exit fullscreen first, then close
-                if (isFullscreenRef.current) {
-                    toggleFullscreen();
-                } else {
-                    onClose();
-                }
-            }
+            const isRtl = document.documentElement.dir === 'rtl';
+            if (e.key === 'ArrowRight') { e.preventDefault(); (isRtl ? onPrev : onNext)?.(); }
+            else if (e.key === 'ArrowLeft') { e.preventDefault(); (isRtl ? onNext : onPrev)?.(); }
+            else if (key === 'l') { e.preventDefault(); onNext?.(); }
+            else if (key === 'j') { e.preventDefault(); onPrev?.(); }
             else if (key === 'f') { e.preventDefault(); toggleFullscreen(); }
             else if (key === 'm') { e.preventDefault(); toggleMute(); }
             else if (key === 'd') { e.preventDefault(); toggleDebugOverlay(); }
@@ -930,7 +822,7 @@ export function AdaptiveMediaPlayer({
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [getActiveVideo, onClose, onNext, onPrev, toggleFullscreen, toggleMute, toggleDebugOverlay]);
+    }, [getActiveVideo, onNext, onPrev, toggleFullscreen, toggleMute, toggleDebugOverlay]);
 
     // ── Determine current display state ──────────────────────────────
     const isHlsMode = playbackMode === 'hls';
@@ -951,28 +843,35 @@ export function AdaptiveMediaPlayer({
 
     return (
         <div
-            className={`viewer-overlay fixed inset-0 z-[200] animate-in fade-in duration-150 ${isFullscreen ? 'p-0' : 'flex items-center justify-center p-4'}`}
-            onClick={onClose}
+            ref={overlayRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={file.name}
+            tabIndex={-1}
+            className={`viewer-overlay fixed inset-0 z-[275] ${isFullscreen ? 'p-0' : 'flex items-center justify-center p-4'}`}
+            onClick={handleClose}
         >
             <div ref={containerRef} className={`relative ${isFullscreen ? 'fixed inset-0 w-screen h-screen max-w-none' : 'media-viewer-shell w-full max-w-6xl flex flex-col items-center'}`} onClick={e => e.stopPropagation()}>
                 {/* Nav buttons */}
-                <button onClick={onPrev} className={`viewer-navigation absolute start-2 top-1/2 z-10 -translate-y-1/2 ${isFullscreen ? 'start-4' : ''}`} title={i18n.t('viewer.previous_shortcut')} aria-label={i18n.t('viewer.previous_file')}>
+                <button type="button" onClick={onPrev} disabled={!onPrev} className={`${NAV_CLS} ${isFullscreen ? 'start-4' : 'start-2'}`} title={i18n.t('viewer.previous_shortcut')} aria-label={i18n.t('viewer.previous_file')}>
                     <ChevronLeft className="h-5 w-5 rtl:rotate-180" />
                 </button>
-                <button onClick={onNext} className={`viewer-navigation absolute end-2 top-1/2 z-10 -translate-y-1/2 ${isFullscreen ? 'end-4' : ''}`} title={i18n.t('viewer.next_shortcut')} aria-label={i18n.t('viewer.next_file')}>
+                <button type="button" onClick={onNext} disabled={!onNext} className={`${NAV_CLS} ${isFullscreen ? 'end-4' : 'end-2'}`} title={i18n.t('viewer.next_shortcut')} aria-label={i18n.t('viewer.next_file')}>
                     <ChevronRight className="h-5 w-5 rtl:rotate-180" />
                 </button>
                 <div className={`viewer-toolbar z-30 ${isFullscreen ? 'absolute end-4 top-4' : 'relative mb-2 self-end shrink-0'}`}>
                     <button
+                        type="button"
                         onClick={toggleFullscreen}
                         className="viewer-control"
-                        title={isFullscreen ? i18n.t('viewer.exit_fullscreen_shortcut') : i18n.t('viewer.fullscreen_shortcut')}
-                        aria-label={isFullscreen ? i18n.t("workspace.exit_fullscreen") : i18n.t('viewer.enter_fullscreen')}
+                        title={i18n.t(isFullscreen ? 'viewer.exit_fullscreen_shortcut' : 'viewer.fullscreen_shortcut')}
+                        aria-label={i18n.t(isFullscreen ? 'workspace.exit_fullscreen' : 'viewer.enter_fullscreen')}
                     >
                         {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
                     </button>
                     <button
-                        onClick={onClose}
+                        type="button"
+                        onClick={handleClose}
                         className="viewer-control"
                         title={i18n.t('viewer.close_shortcut')}
                         aria-label={i18n.t('viewer.close_player')}
@@ -985,11 +884,11 @@ export function AdaptiveMediaPlayer({
                 <div className={`relative flex items-center justify-center overflow-hidden bg-black ${isFullscreen ? 'h-full w-full rounded-none shadow-none' : 'viewer-panel media-viewer-stage aspect-video w-full'}`}>
                     {/* fMP4 remux loading overlay */}
                     {fmp4Remuxing && !useFallback && !playbackConfirmed && (
-                        <div className="flex flex-col items-center gap-4 text-white absolute inset-0 bg-black/80 z-10">
-                            <Zap className="w-10 h-10 text-telegram-primary animate-pulse" />
-                            <div className="flex flex-col items-center gap-1">
+                        <div className={OVERLAY_CLS}>
+                            <Zap className="w-10 h-10 text-app-accent animate-pulse" />
+                            <div role="status" className="flex flex-col items-center gap-1">
                                 <p className="text-sm font-medium">Converting to streaming format...</p>
-                                <p className="text-[11px] text-white/30 mt-1">
+                                <p className="text-[11px] text-white/70 mt-1">
                                     Remuxing MP4 for optimal playback. This only happens once per file.
                                 </p>
                             </div>
@@ -998,12 +897,12 @@ export function AdaptiveMediaPlayer({
 
                     {/* Error display */}
                     {(isHlsMode || !playbackConfirmed) && (displayPhase === 'error' || displayPhase === 'failed') && (
-                        <div className="flex flex-col items-center gap-3 text-white px-8">
+                        <div role="alert" className="flex flex-col items-center gap-3 text-white px-8">
                             <AlertTriangle className="w-10 h-10 text-red-400" />
                             <p className="text-sm text-red-400 font-medium">{i18n.t('viewer.playback_error')}</p>
-                            <p className="text-xs text-white/40 text-center max-w-md">{displayError || i18n.t('transfer_copy.unknown_error')}</p>
+                            <p className="text-xs text-white/70 text-center max-w-md">{displayError || i18n.t('transfer_copy.unknown_error')}</p>
                             {isHlsMode && (
-                                <button onClick={retryTranscode} className="mt-2 flex items-center gap-2 px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded-lg text-xs font-medium transition-colors">
+                                <button type="button" onClick={retryTranscode} className="mt-2 flex items-center gap-2 px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded-control text-xs font-medium transition-colors">
                                     <RefreshCw className="w-3.5 h-3.5" />
                                     {i18n.t("common.retry")}
                                 </button>
@@ -1013,9 +912,9 @@ export function AdaptiveMediaPlayer({
 
                     {/* Loading overlay */}
                     {isHlsLoading && (
-                        <div className="flex flex-col items-center gap-4 text-white absolute inset-0 bg-black/80 z-10">
-                            <Loader2 className="w-10 h-10 text-telegram-primary animate-spin" />
-                            <div className="flex flex-col items-center gap-1">
+                        <div className={OVERLAY_CLS}>
+                            <Loader2 className="w-10 h-10 text-app-accent animate-spin" />
+                            <div role="status" className="flex flex-col items-center gap-1">
                                 <p className="text-sm font-medium">
                                     {hlsPhase === 'preparing' ? `Preparing ${hlsQuality}...` :
                                      hlsPhase === 'caching' ? 'Downloading source...' :
@@ -1024,16 +923,17 @@ export function AdaptiveMediaPlayer({
                                 {hlsProgress > 0 && (
                                     <div className="flex items-center gap-2">
                                         <div className="w-32 h-1.5 bg-white/10 rounded-full overflow-hidden">
-                                            <div className="h-full bg-telegram-primary rounded-full transition-all duration-300" style={{ width: `${Math.round(hlsProgress * 100)}%` }} />
+                                            <div className="h-full bg-app-accent rounded-full transition-all duration-300" style={{ width: `${Math.round(hlsProgress * 100)}%` }} />
                                         </div>
-                                        <span className="text-[11px] text-white/40">{Math.round(hlsProgress * 100)}%</span>
+                                        <span className="text-[11px] text-white/70">{Math.round(hlsProgress * 100)}%</span>
                                     </div>
                                 )}
-                                {hlsPhase === 'preparing' && <p className="text-[11px] text-white/30 mt-1">Starting transcode job...</p>}
+                                {hlsPhase === 'preparing' && <p className="text-[11px] text-white/70 mt-1">Starting transcode job...</p>}
                             </div>
                             <button
+                                type="button"
                                 onClick={cancelTranscode}
-                                className="mt-3 flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-red-500/20 text-white/60 hover:text-red-400 rounded-lg text-xs font-medium transition-all border border-white/10 hover:border-red-500/30"
+                                className="mt-3 flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-red-500/20 text-white/75 hover:text-red-400 rounded-control text-xs font-medium transition-all border border-white/10 hover:border-red-500/30"
                                 title="Cancel transcode"
                             >
                                 <StopCircle className="w-3.5 h-3.5" />
@@ -1044,19 +944,19 @@ export function AdaptiveMediaPlayer({
 
                     {/* MSE loading overlay (original mode) */}
                     {showOriginalVideo && isMseLoading && (
-                        <div className="flex flex-col items-center gap-4 text-white absolute inset-0 bg-black/80 z-10">
-                            <Loader2 className="w-10 h-10 text-telegram-primary animate-spin" />
-                            <div className="flex flex-col items-center gap-1">
+                        <div className={OVERLAY_CLS}>
+                            <Loader2 className="w-10 h-10 text-app-accent animate-spin" />
+                            <div role="status" className="flex flex-col items-center gap-1">
                                 <p className="text-sm font-medium">{i18n.t('viewer.loading_video')}</p>
                                 {loadProgress > 0 && (
                                     <div className="flex items-center gap-2">
                                         <div className="w-32 h-1.5 bg-white/10 rounded-full overflow-hidden">
-                                            <div className="h-full bg-telegram-primary rounded-full transition-all duration-300" style={{ width: `${loadProgress}%` }} />
+                                            <div className="h-full bg-app-accent rounded-full transition-all duration-300" style={{ width: `${loadProgress}%` }} />
                                         </div>
-                                        <span className="text-[11px] text-white/40">{loadProgress}%</span>
+                                        <span className="text-[11px] text-white/70">{loadProgress}%</span>
                                     </div>
                                 )}
-                                <p className="text-[11px] text-white/30 mt-1">
+                                <p className="text-[11px] text-white/70 mt-1">
                                     {msePhase === 'initializing' ? 'Initializing decoder...' : 'Parsing video metadata...'}
                                 </p>
                             </div>
@@ -1108,7 +1008,7 @@ export function AdaptiveMediaPlayer({
 
                     {/* Quality and diagnostics stay anchored to the video stage. */}
                     {(displayPhase === 'playing' || displayPhase === 'ready') && (
-                        <div className={`absolute ${isFullscreen ? 'bottom-16 left-4' : 'top-3 end-3'} z-20 flex max-w-[calc(100%_-_1.5rem)] flex-wrap items-center justify-end gap-2`}>
+                        <div className={`absolute ${isFullscreen ? 'bottom-16 start-4' : 'top-3 end-3'} z-20 flex max-w-[calc(100%_-_1.5rem)] flex-wrap items-center justify-end gap-2`}>
                             {/* Quality / mode badge */}
                             <div className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-sm border border-white/10 text-xs font-medium text-white/90 shadow-lg pointer-events-none">
                                 {isHlsMode && hlsQuality ? qualityLabel(hlsQuality, i18n.t('settings.original')) : `${qualityLabel(effectiveQuality, i18n.t('settings.original'))}${measuredKbps > 0 && effectiveQuality !== 'original' ? ` · ${(measuredKbps / 1000).toFixed(0)}k` : ''}`}
@@ -1129,33 +1029,33 @@ export function AdaptiveMediaPlayer({
 
                     {/* Debug overlay (lower-left, toggle with D key) */}
                     {debugOverlay && (
-                        <div className={`absolute z-40 pointer-events-none ${isFullscreen ? 'bottom-20 left-4' : 'bottom-4 left-4'}`}>
+                        <div className={`absolute z-40 pointer-events-none ${isFullscreen ? 'bottom-20 start-4' : 'bottom-4 start-4'}`}>
                             <div className="px-3 py-2 rounded-lg bg-black/80 backdrop-blur-sm border border-white/10 text-[10px] font-mono text-white/80 shadow-xl space-y-1">
-                                <div className="flex items-center gap-2 text-[11px] font-semibold text-white/60 mb-0.5">
+                                <div className="flex items-center gap-2 text-[11px] font-semibold text-white/70 mb-0.5">
                                     <Activity className="w-3 h-3" />
                                     {i18n.t('viewer.debug')}
                                 </div>
                                 <div className="flex justify-between gap-4">
-                                    <span className="text-white/40">{i18n.t("playback.speed")}</span>
+                                    <span className="text-white/70">{i18n.t("playback.speed")}</span>
                                     <span>{isHlsMode ? '—' : measuredKbps > 999 ? `${(measuredKbps / 1000).toFixed(1)} Mbps` : `${Math.round(measuredKbps)} Kbps`}</span>
                                 </div>
                                 <div className="flex justify-between gap-4">
-                                    <span className="text-white/40">{i18n.t('viewer.cap')}</span>
+                                    <span className="text-white/70">{i18n.t('viewer.cap')}</span>
                                     <span>{effectiveQuality === 'original' ? i18n.t("settings.unlimited") : `${qualityLabel(effectiveQuality, i18n.t('settings.original'))}${!transcodeCapabilities?.available ? ' (throttle)' : ''}`}</span>
                                 </div>
                                 <div className="flex justify-between gap-4">
-                                    <span className="text-white/40">{i18n.t('viewer.buffered')}</span>
+                                    <span className="text-white/70">{i18n.t('viewer.buffered')}</span>
                                     <span>{debugBufferedSecs.toFixed(1)}s</span>
                                 </div>
                                 <div className="flex justify-between gap-4">
-                                    <span className="text-white/40">{i18n.t('viewer.mode')}</span>
-                                    <span className={isHlsMode ? 'text-emerald-400' : effectiveQuality !== 'original' && !transcodeCapabilities?.available ? 'text-amber-400' : 'text-white/60'}>
+                                    <span className="text-white/70">{i18n.t('viewer.mode')}</span>
+                                    <span className={isHlsMode ? 'text-emerald-400' : effectiveQuality !== 'original' && !transcodeCapabilities?.available ? 'text-amber-400' : 'text-white/70'}>
                                         {isHlsMode ? 'HLS' : effectiveQuality !== 'original' && !transcodeCapabilities?.available ? 'Bandwidth capped' : i18n.t("settings.original")}
                                     </span>
                                 </div>
                                 {(sourceResolution || playingResolution) && (
                                     <div className="flex justify-between gap-4">
-                                        <span className="text-white/40">{i18n.t("common.size")}</span>
+                                        <span className="text-white/70">{i18n.t("common.size")}</span>
                                         <span>
                                             {playingResolution ? `${playingResolution.w}×${playingResolution.h}` : ''}
                                             {playingResolution && sourceResolution && (playingResolution.w !== sourceResolution.w || playingResolution.h !== sourceResolution.h)
@@ -1167,9 +1067,10 @@ export function AdaptiveMediaPlayer({
                                 {/* Clear transcode cache button */}
                                 <div className="pt-1.5 mt-1 border-t border-white/5">
                                     <button
+                                        type="button"
                                         onClick={handleClearTranscodeCache}
                                         disabled={clearingCache}
-                                        className="pointer-events-auto flex items-center gap-1.5 text-[9px] text-red-400/60 hover:text-red-400 transition-colors disabled:opacity-50"
+                                        className="pointer-events-auto flex items-center gap-1.5 text-[9px] text-red-300 hover:text-red-400 transition-colors disabled:opacity-50"
                                         title={`Clear all transcoded HLS variants for ${file.name}`}
                                     >
                                         <Trash2 className="w-3 h-3" />
@@ -1189,12 +1090,14 @@ export function AdaptiveMediaPlayer({
                             <div className="flex items-center gap-3">
                                 {/* Play/Pause */}
                                 <button
+                                    type="button"
                                     onClick={() => {
                                         const video = getActiveVideo();
                                         if (video) video.paused ? video.play().catch(() => {}) : video.pause();
                                     }}
                                     className="viewer-control text-white/80"
                                     title={i18n.t('viewer.play_pause_shortcut')}
+                                    aria-label={i18n.t('viewer.play_pause')}
                                 >
                                     <Play className="w-5 h-5" />
                                 </button>
@@ -1204,15 +1107,22 @@ export function AdaptiveMediaPlayer({
                                     onMouseEnter={() => setShowVolumeSlider(true)}
                                     onMouseLeave={() => setShowVolumeSlider(false)}
                                 >
-                                    <button onClick={toggleMute} className="viewer-control text-white/60" title={isMuted ? i18n.t('viewer.unmute') : i18n.t('viewer.mute')}>
+                                    <button
+                                        type="button"
+                                        onClick={toggleMute}
+                                        className="viewer-control text-white/70"
+                                        title={i18n.t(isMuted ? 'viewer.unmute' : 'viewer.mute')}
+                                        aria-label={i18n.t(isMuted ? 'viewer.unmute' : 'viewer.mute')}
+                                    >
                                         {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : volume < 0.5 ? <Volume1 className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                                     </button>
-                                    <div className={`overflow-hidden transition-all duration-200 ${showVolumeSlider ? 'w-20 opacity-100' : 'w-0 opacity-0'}`}>
+                                    <div className={`transition-all duration-200 ${showVolumeSlider ? 'w-20 opacity-100' : 'w-0 overflow-hidden opacity-0'} focus-within:w-20 focus-within:overflow-visible focus-within:opacity-100`}>
                                         <input
                                             type="range"
                                             min={0} max={1} step={0.05}
                                             value={isMuted ? 0 : volume}
                                             onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
+                                            aria-label={i18n.t('playback.volume_label')}
                                             className="w-20 h-1 appearance-none bg-white/20 rounded-full cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white"
                                         />
                                     </div>
@@ -1239,17 +1149,19 @@ export function AdaptiveMediaPlayer({
 
                                 {/* Exit fullscreen */}
                                 <button
+                                    type="button"
                                     onClick={exitFullscreen}
                                     className="viewer-control"
                                     title={i18n.t('viewer.exit_fullscreen_shortcut')}
-                                    aria-label={i18n.t("workspace.exit_fullscreen")}
+                                    aria-label={i18n.t('workspace.exit_fullscreen')}
                                 >
                                     <Minimize2 className="w-5 h-5" />
                                 </button>
 
                                 {/* Close */}
                                 <button
-                                    onClick={onClose}
+                                    type="button"
+                                    onClick={handleClose}
                                     className="viewer-control"
                                     title={i18n.t('viewer.close_shortcut')}
                                     aria-label={i18n.t('viewer.close_player')}
@@ -1265,9 +1177,9 @@ export function AdaptiveMediaPlayer({
                 {!isFullscreen && <div className="media-viewer-file-info w-full flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1 text-start">
                         <h3 className="truncate text-ui font-medium text-white" title={file.name}>{file.name}</h3>
-                        <p className="flex items-center gap-2 text-badge text-white/40">
+                        <p className="flex items-center gap-2 text-badge text-white/70">
                             {isHlsMode && hlsQuality && (
-                                <span className="text-telegram-primary">{qualityLabel(hlsQuality, i18n.t('settings.original'))}</span>
+                                <span className="text-emerald-400">{qualityLabel(hlsQuality, i18n.t('settings.original'))}</span>
                             )}
                             {hasVideoTrack && !isHlsMode && tracks.find(t => t.type === 'video') && (
                                 <span>
@@ -1289,7 +1201,7 @@ export function AdaptiveMediaPlayer({
                                 ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
                                 : effectiveQuality !== 'original' && !transcodeCapabilities?.available
                                     ? 'text-amber-400 bg-amber-500/10 border-amber-500/20'
-                                    : 'text-white/40 bg-white/5 border-white/10'
+                                    : 'text-white/70 bg-white/5 border-white/10'
                         }`}>
                             {isHlsMode ? 'HLS' : effectiveQuality !== 'original' && !transcodeCapabilities?.available ? 'Throttled' : i18n.t("settings.original")}
                         </span>
@@ -1315,25 +1227,17 @@ export function AdaptiveMediaPlayer({
                 {!isFullscreen && playback && <PlaybackControls playback={playback} />}
 
                 {/* Keyboard shortcut hints */}
-                {!isFullscreen && <div className="media-viewer-shortcuts flex flex-wrap items-center justify-center text-[10px] text-white/40 select-none">
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1 py-0.5 rounded bg-white/10 text-white/40 text-[9px] font-mono">← →</kbd> {i18n.t('viewer.navigate')}
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1 py-0.5 rounded bg-white/10 text-white/40 text-[9px] font-mono">{i18n.t('viewer.space')}</kbd> {i18n.t('viewer.play_pause')}
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1 py-0.5 rounded bg-white/10 text-white/40 text-[9px] font-mono">F</kbd> {i18n.t("workspace.fullscreen")}
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1 py-0.5 rounded bg-white/10 text-white/40 text-[9px] font-mono">Esc</kbd> {i18n.t("common.close")}
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1 py-0.5 rounded bg-white/10 text-white/40 text-[9px] font-mono">M</kbd> {i18n.t('viewer.mute')}
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1 py-0.5 rounded bg-white/10 text-white/40 text-[9px] font-mono">D</kbd> {i18n.t('viewer.debug')}
-                    </span>
+                {!isFullscreen && <div className="media-viewer-shortcuts flex flex-wrap items-center justify-center text-[10px] text-white/70 select-none">
+                    {([
+                        ['← →', i18n.t('viewer.navigate')],
+                        [i18n.t('viewer.space'), i18n.t('viewer.play_pause')],
+                        ['F', i18n.t('workspace.fullscreen')],
+                        ['Esc', i18n.t('common.close')],
+                        ['M', i18n.t('viewer.mute')],
+                        ['D', i18n.t('viewer.debug')],
+                    ] as const).map(([k, label]) => (
+                        <span key={k} className="flex items-center gap-1"><kbd className={KBD_CLS}>{k}</kbd> {label}</span>
+                    ))}
                 </div>}
             </div>
         </div>

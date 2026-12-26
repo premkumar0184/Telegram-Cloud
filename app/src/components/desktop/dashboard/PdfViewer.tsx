@@ -1,7 +1,8 @@
-import { useModalFocus } from '../../../hooks/useModalFocus';
+import { isTopModal, useModalFocus } from '../../../hooks/useModalFocus';
 import {useTranslation} from 'react-i18next';
 import { useEffect, useState, useRef } from 'react';
 import { X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize } from 'lucide-react';
+import { Button } from '../../ui/Button';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 // Use the legacy build — the modern build uses Map.getOrInsertComputed()
 // which isn't available in Tauri's WebKit WebView
@@ -205,20 +206,36 @@ export function PdfViewer({ file, onClose, onNext, onPrev, currentIndex, totalIt
     // Keyboard shortcuts
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || !isTopModal(viewerRef.current)) {
+                return;
+            }
             const target = e.target as HTMLElement;
             if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
                 return;
             }
 
             const key = e.key.toLowerCase();
+            const isRtl = document.documentElement.dir === 'rtl';
 
-            if (e.key === 'ArrowRight' || key === 'l') {
+            if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                (isRtl ? onPrev : onNext)?.();
+                return;
+            }
+
+            if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                (isRtl ? onNext : onPrev)?.();
+                return;
+            }
+
+            if (key === 'l') {
                 e.preventDefault();
                 onNext?.();
                 return;
             }
 
-            if (e.key === 'ArrowLeft' || key === 'j') {
+            if (key === 'j') {
                 e.preventDefault();
                 onPrev?.();
                 return;
@@ -261,37 +278,40 @@ export function PdfViewer({ file, onClose, onNext, onPrev, currentIndex, totalIt
     };
 
     return (
-        <div ref={viewerRef} role="dialog" aria-modal="true" aria-label={file.name} className="viewer-overlay fixed inset-0 z-[200] flex flex-col p-4 animate-in fade-in duration-150" onClick={onClose}>
+        <div ref={viewerRef} role="dialog" aria-modal="true" aria-label={file.name} tabIndex={-1} className="viewer-overlay fixed inset-0 z-[200] flex flex-col p-4" onClick={onClose}>
             {/* Header / Controls */}
-            <div className="pointer-events-none absolute inset-x-0 top-0 z-50 flex items-center justify-between px-4 pt-[calc(1rem+env(safe-area-inset-top))] md:px-6">
-                <div className="viewer-toolbar pointer-events-auto px-2">
-                    <h3 className="max-w-[120px] truncate px-1 text-metadata font-medium text-white sm:max-w-xs" title={file.name}>{file.name}</h3>
-                    <button
+            <div className="pointer-events-none absolute inset-x-0 top-0 z-50 flex flex-wrap items-center justify-between gap-2 px-4 pt-[calc(1rem+env(safe-area-inset-top))] md:px-6">
+                <div className="viewer-toolbar pointer-events-auto min-w-0 max-w-full px-2">
+                    <h3 className="min-w-0 max-w-[120px] truncate px-1 text-metadata font-medium text-white sm:max-w-xs" title={file.name}>{file.name}</h3>
+                    <Button
+                        variant="primary"
+                        size="xs"
                         onClick={handleOpenExternally}
                         disabled={openingExternal}
-                        className="quiet-control h-7 rounded-control bg-app-accent px-2 text-badge font-semibold text-app-accent-contrast disabled:opacity-50"
+                        className="shrink-0 px-2 font-semibold"
                         title={i18n.t('viewer.open_native')}
                     >
                         {openingExternal ? i18n.t('viewer.opening') : i18n.t('viewer.open_native')}
-                    </button>
+                    </Button>
                 </div>
 
-                <div className="pointer-events-auto flex items-center gap-2">
+                <div className="pointer-events-auto ms-auto flex max-w-full items-center gap-2">
                     <div className="viewer-toolbar">
-                        <button onClick={handleZoomOut} className="viewer-control" title={i18n.t('common.zoom_out_shortcut')} aria-label={i18n.t("common.zoom_out")}>
+                        <button type="button" onClick={handleZoomOut} className="viewer-control" title={i18n.t('common.zoom_out_shortcut')} aria-label={i18n.t("common.zoom_out")}>
                             <ZoomOut className="w-4 h-4" />
                         </button>
                         <span className="min-w-[3rem] text-center text-badge font-medium tabular-nums text-white/85">{Math.round(scale * 100)}%</span>
-                        <button onClick={handleZoomIn} className="viewer-control" title={i18n.t('common.zoom_in_shortcut')} aria-label={i18n.t("common.zoom_in")}>
+                        <button type="button" onClick={handleZoomIn} className="viewer-control" title={i18n.t('common.zoom_in_shortcut')} aria-label={i18n.t("common.zoom_in")}>
                             <ZoomIn className="w-4 h-4" />
                         </button>
                         <div className="mx-0.5 h-4 w-px bg-white/15"></div>
-                        <button onClick={handleFitWidth} className="viewer-control" title={i18n.t('viewer.fit_width')} aria-label={i18n.t('viewer.fit_width')}>
+                        <button type="button" onClick={handleFitWidth} className="viewer-control" title={i18n.t('viewer.fit_width')} aria-label={i18n.t('viewer.fit_width')}>
                             <Maximize className="w-4 h-4" />
                         </button>
                     </div>
 
                     <button
+                        type="button"
                         onClick={onClose}
                         className="viewer-navigation"
                         title={i18n.t('viewer.close_pdf')}
@@ -304,8 +324,10 @@ export function PdfViewer({ file, onClose, onNext, onPrev, currentIndex, totalIt
 
             {/* Navigation Buttons */}
             <button
+                type="button"
                 onClick={(e) => { e.stopPropagation(); onPrev?.(); }}
-                className="viewer-navigation absolute start-4 top-1/2 z-10 -translate-y-1/2"
+                disabled={!onPrev}
+                className="viewer-navigation absolute start-4 top-1/2 z-10 -translate-y-1/2 disabled:pointer-events-none disabled:opacity-0"
                 title={i18n.t('viewer.previous_shortcut')}
                 aria-label={i18n.t('viewer.previous_file')}
             >
@@ -313,8 +335,10 @@ export function PdfViewer({ file, onClose, onNext, onPrev, currentIndex, totalIt
             </button>
 
             <button
+                type="button"
                 onClick={(e) => { e.stopPropagation(); onNext?.(); }}
-                className="viewer-navigation absolute end-4 top-1/2 z-10 -translate-y-1/2"
+                disabled={!onNext}
+                className="viewer-navigation absolute end-4 top-1/2 z-10 -translate-y-1/2 disabled:pointer-events-none disabled:opacity-0"
                 title={i18n.t('viewer.next_shortcut')}
                 aria-label={i18n.t('viewer.next_file')}
             >
@@ -324,28 +348,30 @@ export function PdfViewer({ file, onClose, onNext, onPrev, currentIndex, totalIt
             {/* Scrollable Document Container */}
             <div
                 ref={containerRef}
-                className="flex-1 w-full overflow-auto custom-scrollbar flex flex-col items-center pt-[calc(5rem+env(safe-area-inset-top))] pb-24 relative"
+                className="flex-1 w-full overflow-auto flex flex-col items-center pt-[calc(7.5rem+env(safe-area-inset-top))] sm:pt-[calc(5rem+env(safe-area-inset-top))] pb-24 relative"
                 onClick={(e) => e.stopPropagation()}
             >
                 {loading && (
                     <div role="status" className="absolute inset-0 flex flex-1 flex-col items-center justify-center text-white">
                         <div className="mb-3 h-6 w-6 animate-spin rounded-full border-2 border-white/20 border-t-app-accent"></div>
                         <p className="text-ui font-medium">{i18n.t('viewer.loading_document')}</p>
-                        <p className="mt-1 text-badge text-white/45">{i18n.t('viewer.downloading_telegram')}</p>
+                        <p className="mt-1 text-badge text-white/70">{i18n.t('viewer.downloading_telegram')}</p>
                     </div>
                 )}
 
                 {error && (
-                    <div role="alert" className="viewer-panel mt-20 flex max-w-md flex-col items-center justify-center border-app-danger/30 bg-app-danger/10 p-5 text-center text-white">
+                    <div role="alert" className="viewer-panel mt-20 flex max-w-md flex-col items-center justify-center !border-app-danger/30 p-5 text-center text-white">
                         <p className="mb-1 text-ui font-semibold text-app-danger">{i18n.t('viewer.unable_pdf')}</p>
-                        <p className="mb-5 text-metadata leading-relaxed text-white/60">{error}</p>
-                        <button
+                        <p className="mb-5 text-metadata leading-relaxed text-white/70">{error}</p>
+                        <Button
+                            variant="primary"
+                            size="lg"
                             onClick={handleOpenExternally}
                             disabled={openingExternal}
-                            className="quiet-control pointer-events-auto h-9 rounded-control bg-app-accent px-4 text-ui font-semibold text-app-accent-contrast disabled:opacity-50"
+                            className="pointer-events-auto px-4 font-semibold"
                         >
                             {openingExternal ? i18n.t('viewer.opening') : i18n.t('viewer.open_external')}
-                        </button>
+                        </Button>
                     </div>
                 )}
 
@@ -364,7 +390,7 @@ export function PdfViewer({ file, onClose, onNext, onPrev, currentIndex, totalIt
             </div>
 
             {/* Footer Navigation Info */}
-            <div className="viewer-toolbar pointer-events-none absolute bottom-4 start-1/2 -translate-x-1/2 px-3 py-1.5 text-metadata text-white/50 rtl:translate-x-1/2">
+            <div className="viewer-toolbar pointer-events-none absolute bottom-4 start-1/2 -translate-x-1/2 px-3 py-1.5 text-metadata text-white/80 rtl:translate-x-1/2">
                 {typeof currentIndex === 'number' && typeof totalItems === 'number' && totalItems > 0 && (
                     <span className="me-3 border-e border-white/20 pe-3">{i18n.t("settings.video_upload_file")} {currentIndex + 1} of {totalItems}</span>
                 )}

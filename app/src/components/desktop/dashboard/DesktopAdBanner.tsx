@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Heart, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { useSupporter } from '../../../context/SupporterContext';
 import { openSponsorDestination, openSponsorLink } from '../../../services/sponsorLinks';
 import {
@@ -33,6 +34,7 @@ function clearPersistedDismissal(): void {
 }
 
 export function DesktopAdBanner({ suppressed = false, onSupport, onManualDismiss, previewContent }: DesktopAdBannerProps) {
+  useTranslation();
   const { status: supporterStatus } = useSupporter();
   const isPreview = previewContent !== undefined;
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -171,7 +173,7 @@ export function DesktopAdBanner({ suppressed = false, onSupport, onManualDismiss
           {loadStatus === 'loading' ? i18n.t('common.loading') : i18n.t('ads.closes_in',{seconds:countdown})}
         </span>
         <button type="button" onClick={() => dismiss(true)} className="quiet-control p-1.5 text-app-text-secondary hover:text-app-text" aria-label={i18n.t("ads.close_ad")}>
-          <X className="h-3.5 w-3.5" />
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </header>
 
@@ -199,7 +201,7 @@ export function DesktopAdBanner({ suppressed = false, onSupport, onManualDismiss
               >
                 <span className="sponsored-label">{i18n.t("ads.sponsored")}</span>
                 <span className="text-ui text-app-text-secondary">{i18n.t("common.operation_failed")}</span>
-                <span className="text-metadata text-app-accent">{i18n.t("ads.sponsored")}</span>
+                <span className="text-metadata text-app-accent-text">{i18n.t("ads.sponsored")}</span>
               </button>
             )}
             {frameOrigin !== null && <iframe
@@ -217,7 +219,7 @@ export function DesktopAdBanner({ suppressed = false, onSupport, onManualDismiss
       </div>
 
       {onSupport && (
-        <button type="button" onClick={onSupport} className="flex w-full items-center justify-center gap-2 border-t border-app-border-subtle bg-app-selected/40 px-3 py-2.5 text-xs font-semibold text-app-accent hover:bg-app-selected" aria-label={i18n.t("supporter_license.purchase_action")}>
+        <button type="button" onClick={onSupport} className="flex w-full items-center justify-center gap-2 border-t border-app-border-subtle bg-app-selected/40 px-3 py-2.5 text-xs font-semibold text-app-accent-text hover:bg-app-selected" aria-label={i18n.t("supporter_license.purchase_action")}>
           <Heart className="h-3.5 w-3.5" aria-hidden="true" />
           {i18n.t("supporter_license.purchase_action")}
         </button>

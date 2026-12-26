@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Monitor, Moon, Palette, Plus, RotateCcw, Sparkles, Sun, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useConfirm } from '../../../context/ConfirmContext';
 import { useTheme } from '../../../context/ThemeContext';
-import { CustomTheme, ThemeColorPalette, generateThemeId } from '../../../theme/themeEngine';
+import { CustomTheme, ThemeColorPalette, generateThemeId, toColorPickerHex } from '../../../theme/themeEngine';
 import { getDefaultPalette } from '../../../theme/presets';
+import { Button, Input, Surface } from '../../ui';
 
 const builtinThemeLabelKeys: Record<string, string> = {
     'default-dark': 'theme_names.default_dark',
@@ -48,6 +49,11 @@ export function ThemesTab() {
     const [editingId, setEditingId] = useState<string | null>(() =>
         customThemes.some(theme => theme.id === activeCustomThemeId && !theme.isBuiltin) ? activeCustomThemeId : null
     );
+    const mountedRef = useRef(true);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => { mountedRef.current = false; };
+    }, []);
 
     const builtinThemes = customThemes.filter(theme => theme.isBuiltin);
     const userThemes = customThemes.filter(theme => !theme.isBuiltin);
@@ -87,7 +93,7 @@ export function ThemesTab() {
             confirmText: t('common.delete'),
             variant: 'danger',
         });
-        if (!ok) return;
+        if (!ok || !mountedRef.current) return;
         deleteCustomTheme(id);
         if (editingId === id) setEditingId(null);
     };
@@ -128,7 +134,10 @@ export function ThemesTab() {
                             key={preference}
                             type="button"
                             aria-pressed={!activeCustomThemeId && themePreference === preference}
-                            onClick={() => setThemePreference(preference)}
+                            onClick={() => {
+                                setThemePreference(preference);
+                                setEditingId(null);
+                            }}
                             className={`quiet-control flex items-center justify-center gap-2 border px-3 py-2 text-xs font-medium ${
                                 !activeCustomThemeId && themePreference === preference
                                     ? 'border-app-accent/40 bg-app-selected text-app-text'
@@ -146,7 +155,7 @@ export function ThemesTab() {
             </div>
 
             <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-telegram-subtext uppercase tracking-wider flex items-center gap-2">
+                <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-app-text-secondary">
                     <Palette className="w-3.5 h-3.5" />
                     {t('settings.presets')}
                 </h3>
@@ -183,7 +192,7 @@ export function ThemesTab() {
             </div>
 
             <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-telegram-subtext uppercase tracking-wider flex items-center gap-2">
+                <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-app-text-secondary">
                     <Sparkles className="w-3.5 h-3.5" />
                     {t('settings.custom_themes')}
                 </h3>
@@ -221,58 +230,55 @@ export function ThemesTab() {
                     </div>
                 )}
 
-                <button
+                <Button
+                    variant="secondary"
                     onClick={handleCreateTheme}
-                    className="quiet-control flex w-full items-center justify-center gap-2 border border-dashed border-app-border px-3 py-2.5 text-xs text-app-text-secondary hover:border-app-accent/50 hover:text-app-accent"
+                    leadingIcon={<Plus className="w-3.5 h-3.5" />}
+                    className="w-full border-dashed text-app-text-secondary hover:border-app-accent/50 hover:text-app-accent-text"
                 >
-                    <Plus className="w-3.5 h-3.5" />
                     {t('settings.create_theme')}
-                </button>
+                </Button>
             </div>
 
             {editingTheme && !editingTheme.isBuiltin && (
-                <div className="quiet-surface space-y-4 p-4">
-                    <h3 className="text-xs font-semibold text-telegram-subtext uppercase tracking-wider">
+                <Surface className="space-y-4 p-4">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-app-text-secondary">
                         {t('settings.edit_theme')}
                     </h3>
 
                     <div className="flex items-center gap-2">
                         <label htmlFor="custom-theme-name" className="text-xs text-app-text-secondary w-16 shrink-0">{t('common.name')}</label>
-                        <input
+                        <Input
                             id="custom-theme-name"
                             type="text"
                             value={editingTheme.name}
                             onChange={event => handleNameChange(event.target.value)}
-                            className="quiet-control min-w-0 flex-1 border border-app-border bg-app-surface-sunken px-2.5 py-2 text-ui text-app-text focus:border-app-accent"
+                            className="min-w-0 flex-1"
                             maxLength={32}
                         />
                     </div>
 
                     <div className="flex items-center gap-2">
-                        <label className="text-xs text-telegram-subtext w-16 shrink-0">{t('settings.base_mode')}</label>
+                        <span className="text-xs text-app-text-secondary w-16 shrink-0">{t('settings.base_mode')}</span>
                         <div className="flex gap-1" role="group" aria-label={t('settings.base_mode')}>
-                            <button
-                                type="button" aria-pressed={editingTheme.isDark}
+                            <Button
+                                type="button"
+                                size="xs"
+                                variant={editingTheme.isDark ? 'primary' : 'secondary'}
+                                aria-pressed={editingTheme.isDark}
                                 onClick={() => handleBaseToggle(true)}
-                                className={`px-3 py-1 rounded-md text-xs font-medium transition ${
-                                    editingTheme.isDark
-                                        ? 'bg-app-accent text-app-accent-contrast'
-                                        : 'bg-telegram-hover text-telegram-subtext hover:text-telegram-text'
-                                }`}
                             >
                                 {t('common.dark_mode')}
-                            </button>
-                            <button
-                                type="button" aria-pressed={!editingTheme.isDark}
+                            </Button>
+                            <Button
+                                type="button"
+                                size="xs"
+                                variant={!editingTheme.isDark ? 'primary' : 'secondary'}
+                                aria-pressed={!editingTheme.isDark}
                                 onClick={() => handleBaseToggle(false)}
-                                className={`px-3 py-1 rounded-md text-xs font-medium transition ${
-                                    !editingTheme.isDark
-                                        ? 'bg-app-accent text-app-accent-contrast'
-                                        : 'bg-telegram-hover text-telegram-subtext hover:text-telegram-text'
-                                }`}
                             >
                                 {t('common.light_mode')}
-                            </button>
+                            </Button>
                         </div>
                     </div>
 
@@ -284,16 +290,16 @@ export function ThemesTab() {
                                     <input
                                         type="color"
                                         aria-label={t(labelKey)}
-                                        value={editingTheme.palette[key].startsWith('rgba') ? '#888888' : editingTheme.palette[key]}
+                                        value={toColorPickerHex(editingTheme.palette[key])}
                                         onChange={event => handlePaletteChange(key, event.target.value)}
-                                        className="w-7 h-7 rounded-md border border-telegram-border cursor-pointer p-0.5 bg-transparent"
+                                        className="w-7 h-7 rounded-md border border-app-border cursor-pointer p-0.5 bg-transparent"
                                     />
-                                    <input
+                                    <Input
                                         id={`custom-theme-${key}`}
                                         type="text"
                                         value={editingTheme.palette[key]}
                                         onChange={event => handlePaletteChange(key, event.target.value)}
-                                        className="quiet-control min-w-0 flex-1 border border-app-border bg-app-surface-sunken px-2.5 py-2 text-ui text-app-text focus:border-app-accent font-mono"
+                                        className="min-w-0 flex-1 font-mono"
                                         maxLength={30}
                                     />
                                 </div>
@@ -301,27 +307,29 @@ export function ThemesTab() {
                         ))}
                     </div>
 
-                    <button
+                    <Button
+                        variant="danger"
+                        size="sm"
                         onClick={() => handleDeleteTheme(editingTheme.id)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-red-400 hover:bg-red-500/10 transition"
+                        leadingIcon={<Trash2 className="w-3.5 h-3.5" />}
                     >
-                        <Trash2 className="w-3.5 h-3.5" />
                         {t('settings.delete_theme')}
-                    </button>
-                </div>
+                    </Button>
+                </Surface>
             )}
 
             {activeCustomThemeId && (
-                <button
+                <Button
+                    variant="secondary"
                     onClick={() => {
                         setThemePreference('default');
                         setEditingId(null);
                     }}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-telegram-subtext hover:text-telegram-text bg-telegram-hover/50 hover:bg-telegram-hover transition"
+                    leadingIcon={<RotateCcw className="w-3.5 h-3.5" />}
+                    className="w-full"
                 >
-                    <RotateCcw className="w-3.5 h-3.5" />
                     {t('settings.reset_default')}
-                </button>
+                </Button>
             )}
         </section>
     );

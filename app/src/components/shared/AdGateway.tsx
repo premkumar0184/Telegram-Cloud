@@ -23,12 +23,17 @@ export function AdGateway({ onContinue }: AdGatewayProps) {
   const { t } = useTranslation();
   const { isMobile } = usePlatform();
   const continueButtonRef = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
   const [isOpening, setIsOpening] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
 
   useEffect(() => {
+    mountedRef.current = true;
     const focusTimer = window.setTimeout(() => continueButtonRef.current?.focus(), 50);
-    return () => window.clearTimeout(focusTimer);
+    return () => {
+      mountedRef.current = false;
+      window.clearTimeout(focusTimer);
+    };
   }, []);
 
   const persistChoice = useCallback(async (thankUser: boolean) => {
@@ -46,6 +51,7 @@ export function AdGateway({ onContinue }: AdGatewayProps) {
     if (isOpening || hasOpened) return;
     setIsOpening(true);
     const opened = await openSponsorLink('first_ad_gateway');
+    if (!mountedRef.current) return;
     setIsOpening(false);
 
     if (!opened) {

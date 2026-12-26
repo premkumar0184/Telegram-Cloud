@@ -101,14 +101,14 @@ export default function AdsterraBanner({ visible, onSupport, onManualDismiss }: 
         onClick={handleClick}
         className="quiet-control flex min-w-0 flex-1 items-center justify-center gap-2 px-3 py-2.5 text-metadata font-medium text-app-text-secondary hover:bg-app-hover hover:text-app-text"
       >
-        <ExternalLink className="h-3 w-3 text-app-accent" />
+        <ExternalLink className="h-3 w-3 text-app-accent-text" aria-hidden="true" />
         <span className="sponsored-label border-0">{isTelevision ? `${i18n.t('ads.sponsored')} — ${i18n.t('ads.view_offer')}` : i18n.t('ads.sponsored')}</span>
       </button>
       {onSupport && (
         <button
           type="button"
           onClick={(event) => { event.preventDefault(); event.stopPropagation(); onSupport(); }}
-          className="quiet-control me-9 max-w-[50%] shrink-0 border-s border-app-border-subtle px-3 py-2 text-[10px] font-semibold text-app-accent hover:bg-app-selected"
+          className="quiet-control me-9 max-w-[50%] shrink-0 border-s border-app-border-subtle px-3 py-2 text-[10px] font-semibold text-app-accent-text hover:bg-app-selected"
           aria-label={i18n.t("supporter_license.purchase_action")}
         >
           <span className="line-clamp-2">{i18n.t("supporter_license.supporter_tier")}</span>
@@ -119,7 +119,7 @@ export default function AdsterraBanner({ visible, onSupport, onManualDismiss }: 
         className="quiet-control absolute end-1 top-1/2 -translate-y-1/2 p-1.5 text-app-text-secondary hover:text-app-text"
         aria-label={i18n.t("ads.close_ad")}
       >
-        <X className="w-3.5 h-3.5" />
+        <X className="w-3.5 h-3.5" aria-hidden="true" />
       </button>
     </div>
   );

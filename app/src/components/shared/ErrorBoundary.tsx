@@ -45,32 +45,38 @@ export class ErrorBoundary extends Component<Props, State> {
 function RecoveryScreen({error,onReload}:{error:Error|null;onReload:()=>void}) {
     const {t} = useTranslation();
     return (
-                <div className="h-screen w-screen flex items-center justify-center bg-telegram-bg p-8">
-                    <div className="max-w-md w-full bg-telegram-surface border border-telegram-border rounded-2xl p-8 text-center shadow-2xl">
-                        <div className="w-16 h-16 mx-auto mb-6 rounded-full bg-red-500/10 flex items-center justify-center">
-                            <AlertTriangle className="w-8 h-8 text-red-400" />
+                <div className="h-screen w-screen flex items-center justify-center bg-app-canvas p-8">
+                    <div className="max-w-md w-full bg-app-surface border border-app-border rounded-2xl p-8 text-center shadow-2xl">
+                        <div className="w-16 h-16 mx-auto mb-6 rounded-full bg-app-danger/10 flex items-center justify-center">
+                            <AlertTriangle className="w-8 h-8 text-app-danger" aria-hidden="true" />
                         </div>
-                        <h1 className="text-xl font-semibold text-telegram-text mb-2">{t('runtime.error_title')}</h1>
-                        <p className="text-telegram-subtext text-sm mb-6">
+                        <h1 className="text-xl font-semibold text-app-text mb-2">{t('runtime.error_title')}</h1>
+                        <p className="text-app-text-secondary text-sm mb-6">
                             {t('runtime.error_description')}
                         </p>
 
                         {error && (
                             <details className="mb-6 text-left">
-                                <summary className="text-xs text-telegram-subtext cursor-pointer hover:text-telegram-text transition-colors">
+                                <summary className="text-xs text-app-text-secondary cursor-pointer hover:text-app-text transition-colors">
                                     {t('runtime.error_details')}
                                 </summary>
-                                <pre className="mt-2 p-3 bg-telegram-hover rounded-lg text-xs text-red-400 overflow-auto max-h-32">
+                                <pre
+                                    tabIndex={0}
+                                    role="region"
+                                    aria-label={t('runtime.error_details')}
+                                    className="mt-2 max-h-32 overflow-auto rounded-lg border border-app-border-subtle bg-app-canvas p-3 text-xs text-app-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-app-accent"
+                                >
                                     {error.message}
                                 </pre>
                             </details>
                         )}
 
                         <button
+                            type="button"
                             onClick={onReload}
-                            className="inline-flex items-center gap-2 px-6 py-3 bg-telegram-primary text-black font-medium rounded-lg hover:bg-telegram-primary/90 transition-colors"
+                            className="inline-flex items-center gap-2 px-6 py-3 bg-app-accent text-app-accent-contrast font-medium rounded-lg hover:bg-app-accent-hover transition-colors"
                         >
-                            <RefreshCw className="w-4 h-4" />
+                            <RefreshCw className="w-4 h-4" aria-hidden="true" />
                             {t('runtime.error_recover')}
                         </button>
                     </div>

@@ -26,7 +26,7 @@ const AccessibilityFixtures = import.meta.env.DEV
 
 import { Toaster, toast } from "sonner";
 import { useTheme } from "./context/ThemeContext";
-import { CrashReportingConsent } from "./components/shared/CrashReportingConsent";
+const CrashReportingConsent = React.lazy(() => import("./components/shared/CrashReportingConsent").then(m => ({ default: m.CrashReportingConsent })));
 import { TelegramCooldownBanner } from "./components/shared/TelegramCooldownBanner";
 const WhatsNewDialog = React.lazy(() => import("./components/shared/WhatsNewDialog").then(m => ({ default: m.WhatsNewDialog })));
 import { useSettings } from "./context/SettingsContext";
@@ -60,7 +60,11 @@ function AppContent() {
     percent: 8,
   });
   const [whatsNew, setWhatsNew] = useState<WhatsNewDetails | null>(() => consumeWhatsNew(appVersion));
-  const { theme } = useTheme();
+  const { theme, customThemes, activeCustomThemeId } = useTheme();
+  const activeCustomTheme = activeCustomThemeId
+    ? customThemes.find((entry) => entry.id === activeCustomThemeId)
+    : undefined;
+  const toasterTheme = activeCustomTheme ? (activeCustomTheme.isDark ? 'dark' : 'light') : theme;
   const { available, version, downloading, progress, phase, managedByPackageManager, downloadAndInstall, dismissUpdate } = useUpdates();
   const { isTelevision } = usePlatform();
   useTvSpatialNavigation(isTelevision);
@@ -205,10 +209,6 @@ function AppContent() {
           await store.save();
           toast.success(t('ads.thanks'), {
             duration: 3000,
-            style: {
-              background: "rgba(255,255,255,0.08)",
-              border: "1px solid rgba(255,255,255,0.1)",
-            },
           });
         }
       } catch {
@@ -227,15 +227,15 @@ function AppContent() {
       ? { stage: "sponsor", percent: 96 }
       : startupProgress;
     return (
-      <main className="h-screen w-screen flex items-center justify-center bg-telegram-bg">
+      <main className="h-screen w-screen flex items-center justify-center bg-app-canvas">
         <div className="flex w-full max-w-sm flex-col items-center gap-5 px-8" role="status" aria-live="polite">
           <img src="/logo.svg" className="w-16 h-16" alt={i18n.t("common.app_title")} />
           <div className="w-full text-center">
-            <p className="text-sm font-semibold text-telegram-text">{t(`runtime.startup_${visibleProgress.stage}_label`)}</p>
-            <p className="mt-1 text-xs text-telegram-subtext">{t(`runtime.startup_${visibleProgress.stage}_detail`)}</p>
+            <p className="text-sm font-semibold text-app-text">{t(`runtime.startup_${visibleProgress.stage}_label`)}</p>
+            <p className="mt-1 text-xs text-app-text-secondary">{t(`runtime.startup_${visibleProgress.stage}_detail`)}</p>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10" aria-label={t('runtime.startup_percent',{percent:visibleProgress.percent})}>
-            <div className="h-full rounded-full bg-telegram-primary transition-[width] duration-300" style={{ width: `${visibleProgress.percent}%` }} />
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-app-border" aria-label={t('runtime.startup_percent',{percent:visibleProgress.percent})}>
+            <div className="h-full rounded-full bg-app-accent transition-[width] duration-300" style={{ width: `${visibleProgress.percent}%` }} />
           </div>
         </div>
       </main>
@@ -243,7 +243,7 @@ function AppContent() {
   }
 
   return (
-    <main className="absolute inset-0 text-telegram-text overflow-hidden selection:bg-telegram-primary/30">
+    <main className="absolute inset-0 text-app-text overflow-hidden selection:bg-app-accent/30">
       <UpdateBanner
         available={available}
         version={version}
@@ -254,7 +254,15 @@ function AppContent() {
         onUpdate={downloadAndInstall}
         onDismiss={dismissUpdate}
       />
-      <Toaster theme={theme} position="bottom-center" />
+      <Toaster
+        theme={toasterTheme}
+        position="bottom-center"
+        style={{
+          '--normal-bg': 'var(--color-app-surface-raised)',
+          '--normal-border': 'var(--color-app-border)',
+          '--normal-text': 'var(--color-app-text)',
+        } as React.CSSProperties}
+      />
       <TelegramCooldownBanner />
       {persistenceStatus === 'error' && (
         <div className="fixed inset-x-4 top-4 z-[400] mx-auto flex max-w-xl items-center justify-between gap-3 rounded-lg border border-app-danger/30 bg-app-surface-raised px-4 py-3 text-sm text-app-text shadow-xl" role="alert">
@@ -264,26 +272,33 @@ function AppContent() {
           </button>
         </div>
       )}
-      {whatsNew && <Suspense fallback={null}><WhatsNewDialog details={whatsNew} onClose={() => setWhatsNew(null)} /></Suspense>}
-      {isLoaded && <CrashReportingConsent />}
+      {whatsNew && isLoaded && settings.crashReportingConsentSeen && (
+        <Suspense fallback={null}><WhatsNewDialog details={whatsNew} onClose={() => setWhatsNew(null)} /></Suspense>
+      )}
+      {isLoaded && !settings.crashReportingConsentSeen && (
+        <Suspense fallback={null}><CrashReportingConsent /></Suspense>
+      )}
       {authStatus === "ad-gateway" && shouldShowSponsorContent(supporterStatus) && (
-        <Suspense fallback={<div className="h-screen bg-telegram-bg" />}>
+        <Suspense fallback={<div className="h-screen bg-app-canvas" />}>
           <AdGateway onContinue={() => setAuthStatus("authenticated")} />
         </Suspense>
       )}
       {authStatus === "authenticated" && (
         <Suspense fallback={
-          <div className="h-screen w-screen flex flex-col items-center justify-center bg-telegram-bg">
-            <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-telegram-primary"></div>
+          <div className="h-screen w-screen flex flex-col items-center justify-center bg-app-canvas">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-app-border border-t-app-accent"></div>
           </div>
         }>
           <ErrorBoundary>
-            <DesktopDashboard onLogout={() => setAuthStatus("unauthenticated")} />
+            <DesktopDashboard
+              onLogout={() => setAuthStatus("unauthenticated")}
+              startupModalBlocked={Boolean(whatsNew)}
+            />
           </ErrorBoundary>
         </Suspense>
       )}
       {authStatus === "unauthenticated" && (
-        <Suspense fallback={<div className="h-screen bg-telegram-bg" />}>
+        <Suspense fallback={<div className="h-screen bg-app-canvas" />}>
           <AuthWizard onLogin={() => setAuthStatus("sponsor-check")} />
         </Suspense>
       )}
