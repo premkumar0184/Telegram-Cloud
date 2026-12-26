@@ -1,12 +1,13 @@
 import {useTranslation} from 'react-i18next';
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { X, ChevronLeft, ChevronRight, Maximize2, Minimize2 } from 'lucide-react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { TelegramFile } from '../../../types';
 import { isVideoFile, isAudioFile } from '../../../utils';
 import { AdaptiveMediaPlayer } from './AdaptiveMediaPlayer';
 import { shouldHandleMediaShortcut } from '../../../services/mediaKeyboard';
+import { isTopModal, useModalFocus } from '../../../hooks/useModalFocus';
+import { useMediaFullscreen } from './useMediaFullscreen';
 import { useDesktopPlayback } from '../../../hooks/useDesktopPlayback';
 import { PlaybackControls } from '../playback/PlaybackControls';
 import i18n from '../../../i18n';
@@ -32,6 +33,9 @@ interface MediaPlayerProps {
     localPath?: string;
 }
 
+const KBD_CLS = 'px-1 py-0.5 rounded bg-white/10 text-white/70 text-[9px] font-mono';
+const NAV_CLS = 'viewer-navigation absolute top-1/2 z-10 -translate-y-1/2 disabled:pointer-events-none disabled:opacity-0';
+
 function isMp4Video(name: string): boolean {
     return name.toLowerCase().endsWith('.mp4');
 }
@@ -39,50 +43,14 @@ function isMp4Video(name: string): boolean {
 export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, totalItems, activeFolderId, ownerId, restart, onPlayFile, localPath }: MediaPlayerProps) {
     useTranslation();
     const [streamInfo, setStreamInfo] = useState<StreamInfo | null>(null);
+    const overlayRef = useRef<HTMLDivElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
-    const [isFullscreen, setIsFullscreen] = useState(false);
     const sourceFolder = file.folder_id === undefined ? activeFolderId : file.folder_id;
     const playback = useDesktopPlayback(file, sourceFolder, ownerId, restart, onPlayFile);
-
-    const toggleFullscreen = useCallback(async () => {
-        try {
-            const win = getCurrentWindow();
-            const fs = await win.isFullscreen();
-            await win.setFullscreen(!fs);
-            setIsFullscreen(!fs);
-        } catch {
-            // Not running in Tauri — fall back to webview fullscreen
-            const el = containerRef.current;
-            if (!el) return;
-            if (document.fullscreenElement) {
-                document.exitFullscreen().catch(() => {});
-            } else {
-                el.requestFullscreen().catch(() => {});
-            }
-        }
-    }, []);
-
-    // Sync isFullscreen when OS changes fullscreen (e.g. Escape / green button)
-    useEffect(() => {
-        let mounted = true;
-        let unlistenFn: (() => void) | undefined;
-        const attach = async () => {
-            const dispose = await getCurrentWindow().onResized(async () => {
-                if (!mounted) return;
-                try {
-                    const fs = await getCurrentWindow().isFullscreen();
-                    if (mounted) setIsFullscreen(fs);
-                } catch {}
-            });
-            if (mounted) unlistenFn = dispose;
-            else dispose();
-        };
-        void attach().catch(() => {});
-        return () => {
-            mounted = false;
-            unlistenFn?.();
-        };
-    }, []);
+    const { isFullscreen, toggleFullscreen, handleModalEscape, handleClose } = useMediaFullscreen({
+        getFullscreenElement: () => containerRef.current,
+        onClose,
+    });
 
     useEffect(() => {
         let cancelled = false;
@@ -105,31 +73,42 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
     const isVideo = isVideoFile(file.name);
     const isAudio = isAudioFile(file.name);
     const isMp4 = isMp4Video(file.name);
+    const usesAdaptive = isMp4 && Boolean(streamUrl) && !localPath;
+
+    useModalFocus(overlayRef, handleModalEscape, !usesAdaptive);
 
     useEffect(() => {
         // The adaptive child owns its own controls. Keeping this listener alive
         // while it is mounted toggles playback twice for a single keypress.
         if (isMp4 && streamUrl && !localPath) return;
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (!shouldHandleMediaShortcut(e)) return;
+            if (!shouldHandleMediaShortcut(e) || !isTopModal(overlayRef.current)) return;
 
             const key = e.key.toLowerCase();
+            const isRtl = document.documentElement.dir === 'rtl';
 
-            if (e.key === 'ArrowRight' || key === 'l') {
+            if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                (isRtl ? onPrev : onNext)?.();
+                return;
+            }
+
+            if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                (isRtl ? onNext : onPrev)?.();
+                return;
+            }
+
+            if (key === 'l') {
                 e.preventDefault();
                 onNext?.();
                 return;
             }
 
-            if (e.key === 'ArrowLeft' || key === 'j') {
+            if (key === 'j') {
                 e.preventDefault();
                 onPrev?.();
                 return;
-            }
-
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                onClose();
             }
 
             if (key === 'f') {
@@ -156,7 +135,7 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isMp4, streamUrl, localPath, onClose, onNext, onPrev, toggleFullscreen]);
+    }, [isMp4, streamUrl, localPath, onNext, onPrev, toggleFullscreen]);
 
     // MP4 files: use adaptive streaming with quality controls + throttling
     if (isMp4 && streamUrl && !localPath) {
@@ -165,7 +144,7 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
                 file={file}
                 streamUrl={streamUrl}
                 activeFolderId={sourceFolder}
-                onClose={onClose}
+                onClose={handleClose}
                 onNext={onNext}
                 onPrev={onPrev}
                 currentIndex={currentIndex}
@@ -176,19 +155,21 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
     }
 
     return (
-        <div className={`viewer-overlay fixed inset-0 z-[200] animate-in fade-in duration-150 ${isFullscreen ? 'p-0' : 'flex items-center justify-center p-4'}`} onClick={onClose}>
+        <div ref={overlayRef} role="dialog" aria-modal="true" aria-label={file.name} tabIndex={-1} className={`viewer-overlay fixed inset-0 z-[275] ${isFullscreen ? 'p-0' : 'flex items-center justify-center p-4'}`} onClick={handleClose}>
             <div ref={containerRef} className={`relative ${isFullscreen ? 'w-full h-full' : 'media-viewer-shell w-full max-w-6xl flex flex-col items-center'}`} onClick={e => e.stopPropagation()}>
                 <div className={`viewer-toolbar z-30 ${isFullscreen ? 'absolute end-4 top-4' : 'relative mb-2 self-end shrink-0'}`}>
                     <button
+                        type="button"
                         onClick={toggleFullscreen}
                         className="viewer-control"
-                        title={isFullscreen ? i18n.t('viewer.exit_fullscreen_shortcut') : i18n.t('viewer.fullscreen_shortcut')}
-                        aria-label={isFullscreen ? i18n.t("workspace.exit_fullscreen") : i18n.t('viewer.enter_fullscreen')}
+                        title={i18n.t(isFullscreen ? 'viewer.exit_fullscreen_shortcut' : 'viewer.fullscreen_shortcut')}
+                        aria-label={i18n.t(isFullscreen ? 'workspace.exit_fullscreen' : 'viewer.enter_fullscreen')}
                     >
                         {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
                     </button>
                     <button
-                        onClick={onClose}
+                        type="button"
+                        onClick={handleClose}
                         className="viewer-control"
                         title={i18n.t('viewer.close_shortcut')}
                         aria-label={i18n.t('viewer.close_player')}
@@ -197,8 +178,10 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
                     </button>
                 </div>
                 <button
+                    type="button"
                     onClick={onPrev}
-                    className={`viewer-navigation absolute start-2 top-1/2 z-10 -translate-y-1/2 ${isFullscreen ? 'start-4' : ''}`}
+                    disabled={!onPrev}
+                    className={`${NAV_CLS} ${isFullscreen ? 'start-4' : 'start-2'}`}
                     title={i18n.t('viewer.previous_shortcut')}
                     aria-label={i18n.t('viewer.previous_file')}
                 >
@@ -206,8 +189,10 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
                 </button>
 
                 <button
+                    type="button"
                     onClick={onNext}
-                    className={`viewer-navigation absolute end-2 top-1/2 z-10 -translate-y-1/2 ${isFullscreen ? 'end-4' : ''}`}
+                    disabled={!onNext}
+                    className={`${NAV_CLS} ${isFullscreen ? 'end-4' : 'end-2'}`}
                     title={i18n.t('viewer.next_shortcut')}
                     aria-label={i18n.t('viewer.next_file')}
                 >
@@ -217,7 +202,7 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
                 <div className={`flex items-center justify-center overflow-hidden bg-black ${isFullscreen ? 'h-full w-full rounded-none shadow-none' : 'viewer-panel media-viewer-stage aspect-video w-full'}`}>
                     {!streamUrl ? (
                         <div className="flex flex-col items-center gap-4 text-white">
-                            <div className="w-10 h-10 border-4 border-telegram-primary border-t-transparent rounded-full animate-spin"></div>
+                            <div className="w-10 h-10 border-4 border-app-accent border-t-transparent rounded-full animate-spin"></div>
                             <p>{i18n.t('viewer.preparing_stream')}</p>
                         </div>
                     ) : isVideo ? (
@@ -230,9 +215,9 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
                             className="w-full h-full object-contain"
                         />
                     ) : isAudio ? (
-                        <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-telegram-primary/20 to-black">
-                            <div className={`${isFullscreen ? 'w-32 h-32 mb-8' : 'media-viewer-audio-art'} rounded-full bg-telegram-surface flex items-center justify-center shadow-xl animate-pulse-slow`}>
-                                <svg xmlns="http://www.w3.org/2000/svg" className="w-1/2 h-1/2 text-telegram-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
+                        <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-app-accent/20 to-black">
+                            <div className={`${isFullscreen ? 'w-32 h-32 mb-8' : 'media-viewer-audio-art'} rounded-full border border-white/10 bg-white/10 flex items-center justify-center shadow-xl`}>
+                                <svg xmlns="http://www.w3.org/2000/svg" className="w-1/2 h-1/2 text-app-accent-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
                             </div>
                             <audio ref={playback.attachMedia} src={streamUrl} controls autoPlay className="w-full max-w-md" />
                         </div>
@@ -243,7 +228,7 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
 
                 {!isFullscreen && <div className="media-viewer-file-info w-full text-start">
                     <h3 className="truncate text-ui font-medium text-white" title={file.name}>{file.name}</h3>
-                    <p className="text-metadata text-white/45">
+                    <p className="text-metadata text-white/70">
                         {i18n.t(localPath ? 'playback.offline_source' : 'playback.remote_source')}
                         {typeof currentIndex === 'number' && typeof totalItems === 'number' && totalItems > 0 && (
                             <span className="ms-2">• {currentIndex + 1}/{totalItems}</span>
@@ -254,22 +239,16 @@ export function MediaPlayer({ file, onClose, onNext, onPrev, currentIndex, total
                 {!isFullscreen && <PlaybackControls playback={playback} />}
 
                 {/* Keyboard shortcut hints */}
-                {!isFullscreen && <div className="media-viewer-shortcuts flex flex-wrap items-center justify-center text-[10px] text-white/40 select-none">
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1 py-0.5 rounded bg-white/10 text-white/40 text-[9px] font-mono">← →</kbd> {i18n.t('viewer.navigate')}
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1 py-0.5 rounded bg-white/10 text-white/40 text-[9px] font-mono">{i18n.t('viewer.space')}</kbd> {i18n.t('viewer.play_pause')}
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1 py-0.5 rounded bg-white/10 text-white/40 text-[9px] font-mono">F</kbd> {i18n.t("workspace.fullscreen")}
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1 py-0.5 rounded bg-white/10 text-white/40 text-[9px] font-mono">Esc</kbd> {i18n.t("common.close")}
-                    </span>
-                    <span className="flex items-center gap-1">
-                        <kbd className="px-1 py-0.5 rounded bg-white/10 text-white/40 text-[9px] font-mono">M</kbd> {i18n.t('viewer.mute')}
-                    </span>
+                {!isFullscreen && <div className="media-viewer-shortcuts flex flex-wrap items-center justify-center text-[10px] text-white/70 select-none">
+                    {([
+                        ['← →', i18n.t('viewer.navigate')],
+                        [i18n.t('viewer.space'), i18n.t('viewer.play_pause')],
+                        ['F', i18n.t('workspace.fullscreen')],
+                        ['Esc', i18n.t('common.close')],
+                        ['M', i18n.t('viewer.mute')],
+                    ] as const).map(([k, label]) => (
+                        <span key={k} className="flex items-center gap-1"><kbd className={KBD_CLS}>{k}</kbd> {label}</span>
+                    ))}
                 </div>}
             </div>
         </div>

@@ -8,7 +8,7 @@ export default function ExistingChannelHelp() {
 
     return (
         <details className="text-xs text-app-text-secondary">
-            <summary className="min-h-11 cursor-pointer rounded-lg px-2 py-2.5 font-medium leading-5 text-app-accent">
+            <summary className="min-h-11 cursor-pointer rounded-lg px-2 py-2.5 font-medium leading-5 text-app-accent-text">
                 {t('existing_channel_help.title')}
             </summary>
             <ol className="list-decimal space-y-2 select-text ps-5 pb-3 pe-2 leading-5">

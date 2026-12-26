@@ -4,6 +4,8 @@ import { VideoMetadata } from '../../types';
 interface VideoMetaBadgeProps {
     metadata: VideoMetadata | null | undefined;
     isLoading: boolean;
+    tone?: 'default' | 'overlay';
+    className?: string;
 }
 
 function formatDuration(secs: number): string {
@@ -17,7 +19,7 @@ function formatDuration(secs: number): string {
     return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export function VideoMetaBadge({ metadata, isLoading }: VideoMetaBadgeProps) {
+export function VideoMetaBadge({ metadata, isLoading, tone = 'default', className = '' }: VideoMetaBadgeProps) {
     if (isLoading) return null; // don't flash a loading indicator inline
     if (!metadata) return null;
 
@@ -27,17 +29,17 @@ export function VideoMetaBadge({ metadata, isLoading }: VideoMetaBadgeProps) {
     if (!hasDuration && !hasResolution) return null;
 
     return (
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-badge font-medium text-app-text-tertiary">
+        <span className={`inline-flex shrink-0 items-center gap-1.5 text-badge font-medium ${tone === 'overlay' ? 'text-white/90' : 'text-app-text-tertiary'} ${className}`}>
             {hasDuration && (
                 <span className="flex items-center gap-0.5">
-                    <Clock className="w-2.5 h-2.5" />
+                    <Clock className="w-2.5 h-2.5" aria-hidden="true" />
                     {formatDuration(metadata.duration_secs!)}
                 </span>
             )}
-            {hasDuration && hasResolution && <span className="opacity-40">·</span>}
+            {hasDuration && hasResolution && <span aria-hidden="true">·</span>}
             {hasResolution && (
                 <span className="flex items-center gap-0.5">
-                    <Maximize className="w-2.5 h-2.5" />
+                    <Maximize className="w-2.5 h-2.5" aria-hidden="true" />
                     {metadata.width}×{metadata.height}
                 </span>
             )}

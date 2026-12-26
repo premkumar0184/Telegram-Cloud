@@ -37,7 +37,7 @@ test('Spanish recovery explains a rejected bundle and allows safe verification a
   await desktopFixture(page, { vaultState: 'unlocked', encryptionReady: true, settings: { language: 'es' } });
   await page.goto('/');
   await page.getByRole('button', { name: es.common.preferences, exact: true }).click();
-  await page.getByRole('menu').getByRole('button', { name: es.common.preferences, exact: true }).click();
+  await page.getByRole('menu').getByRole('menuitem', { name: es.common.preferences, exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: es.settings.tab_encryption, exact: true }).click();
   await page.evaluate(() => {

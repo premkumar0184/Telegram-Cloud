@@ -27,11 +27,28 @@ export function useKeyboardShortcuts({
 }: UseKeyboardShortcutsProps) {
 
     const handleKeyDown = useCallback((e: KeyboardEvent) => {
-        if (!enabled) return;
+        if (!enabled || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+
+        const target = e.target;
+        const targetOverlay = target instanceof Element
+            ? target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [data-group-editor]')
+            : null;
+        const hasActiveOverlay = Array.from(
+            document.querySelectorAll(
+                '[role="dialog"][aria-modal="true"], [role="dialog"][data-open], [role="alertdialog"][aria-modal="true"], [role="alertdialog"][data-open], [role="menu"][data-open]',
+            ),
+        ).some((el) => !el.hasAttribute('hidden') && !el.hasAttribute('data-closed') && !el.closest('[hidden], [inert]'));
+        if (
+            (targetOverlay && !targetOverlay.hasAttribute('hidden') && !targetOverlay.hasAttribute('data-closed') && !targetOverlay.closest('[hidden], [inert]'))
+            || hasActiveOverlay
+            || document.querySelector('[data-base-ui-inert]')
+        ) {
+            return;
+        }
+        if (!(target instanceof HTMLElement)) return;
 
         // Don't trigger shortcuts when typing in inputs
-        const target = e.target as HTMLElement;
-        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable) {
             // Only allow Escape in inputs
             if (e.key === 'Escape') {
                 (target as HTMLInputElement).blur();
@@ -49,14 +66,14 @@ export function useKeyboardShortcuts({
         }
 
         // Cmd/Ctrl + A - Select All
-        if (isMod && e.key === 'a') {
+        if (isMod && e.key.toLowerCase() === 'a') {
             e.preventDefault();
             onSelectAll();
             return;
         }
 
         // Cmd/Ctrl + F - Focus Search
-        if (isMod && e.key === 'f') {
+        if (isMod && e.key.toLowerCase() === 'f') {
             e.preventDefault();
             onSearch();
             return;
@@ -77,7 +94,7 @@ export function useKeyboardShortcuts({
         }
         // Enter - Open / Preview
         if (e.key === 'Enter') {
-            if (target.closest('button, a[href], select, summary, [role="menuitem"]')) return;
+            if (target.closest('button, a[href], select, summary, [role="menuitem"], [role="button"], [role="switch"], [role="checkbox"], [role="radio"], [role="tab"], [role="combobox"], [role="option"], aside [role="group"]')) return;
             e.preventDefault();
             onEnter?.();
             return;

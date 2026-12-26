@@ -31,14 +31,19 @@ export function SyncPlanPreview({ preview }: { preview: SyncPreview }) {
     </div>
     {preview.warnings.map(warning => <p key={warning} className="rounded-md bg-app-accent/5 px-3 py-2 text-xs leading-5 text-app-text-secondary">{warning}</p>)}
     {preview.pauseReasons.length > 0 && <div className="rounded-md border border-app-warning/30 bg-app-warning/5 p-3" role="status">
-      <p className="text-xs font-semibold text-app-warning">{t('syncPreview.pause_reasons')}</p>
+      <p className="text-xs font-semibold text-app-text">{t('syncPreview.pause_reasons')}</p>
       <ul className="mt-1 list-disc space-y-1 ps-4 text-xs leading-5 text-app-text-secondary">{preview.pauseReasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
     </div>}
-    <div className="flex flex-wrap gap-2" aria-label={t('syncPreview.preview_title')}>
-      <button type="button" aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setPage(0); }} className={`quiet-control rounded-md border px-2 py-1 text-xs ${filter === 'all' ? 'border-app-accent text-app-accent' : 'border-app-border text-app-text-secondary'}`}>{t('syncPreview.all')} ({preview.operations.length})</button>
-      {categories.map(({ action, count }) => <button key={action} type="button" aria-pressed={filter === action} onClick={() => { setFilter(action); setPage(0); }} className={`quiet-control rounded-md border px-2 py-1 text-xs ${filter === action ? 'border-app-accent text-app-accent' : 'border-app-border text-app-text-secondary'}`}>{labels[action]} ({count})</button>)}
+    <div className="flex flex-wrap gap-2" role="group" aria-label={t('syncPreview.preview_title')}>
+      <button type="button" aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setPage(0); }} className={`quiet-control rounded-md border px-2 py-1 text-xs ${filter === 'all' ? 'border-app-accent text-app-accent-text' : 'border-app-border text-app-text-secondary'}`}>{t('syncPreview.all')} ({preview.operations.length})</button>
+      {categories.map(({ action, count }) => <button key={action} type="button" aria-pressed={filter === action} onClick={() => { setFilter(action); setPage(0); }} className={`quiet-control rounded-md border px-2 py-1 text-xs ${filter === action ? 'border-app-accent text-app-accent-text' : 'border-app-border text-app-text-secondary'}`}>{labels[action]} ({count})</button>)}
     </div>
-    <div className="max-h-80 overflow-auto rounded-md border border-app-border">
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label={filter === 'all' ? t('syncPreview.all') : labels[filter]}
+      className="max-h-80 overflow-auto rounded-md border border-app-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-app-accent"
+    >
       <table className="w-full text-start text-xs">
         <thead className="sticky top-0 bg-app-surface text-app-text-tertiary"><tr>
           <th className="px-3 py-2 text-start font-medium">{t('syncPreview.action')}</th>
@@ -46,7 +51,7 @@ export function SyncPlanPreview({ preview }: { preview: SyncPreview }) {
           <th className="px-3 py-2 text-start font-medium">{t('syncPreview.reason')}</th>
         </tr></thead>
         <tbody>{operations.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(operation => <tr key={`${operation.action}:${operation.relativePath}`} className="border-t border-app-border">
-          <td className={`whitespace-nowrap px-3 py-2 align-top ${operation.action.startsWith('delete') ? 'text-app-danger' : operation.action === 'conflict' ? 'text-app-warning' : 'text-app-text-secondary'}`}>{labels[operation.action]}</td>
+          <td className={`whitespace-nowrap px-3 py-2 align-top ${operation.action.startsWith('delete') ? 'text-app-danger' : operation.action === 'conflict' ? 'text-app-text' : 'text-app-text-secondary'}`}>{labels[operation.action]}</td>
           <td className="max-w-56 break-words px-3 py-2 align-top font-medium text-app-text">{operation.relativePath}</td>
           <td className="min-w-44 px-3 py-2 align-top leading-5 text-app-text-secondary">{operation.detail}</td>
         </tr>)}</tbody>

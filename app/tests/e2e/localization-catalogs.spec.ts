@@ -108,7 +108,7 @@ test('all 24 built language catalogs load losslessly through the real applicatio
         await expect(page.locator('html')).toHaveAttribute('lang',language);
         await expect(page.getByRole('button',{name:catalog.common.preferences,exact:true})).toBeVisible();
         await page.getByRole('button',{name:catalog.common.preferences,exact:true}).click();
-        await page.getByRole('menu').getByRole('button',{name:catalog.common.preferences,exact:true}).click();
+        await page.getByRole('menu').getByRole('menuitem',{name:catalog.common.preferences,exact:true}).click();
         await expect(page.getByRole('dialog')).toBeVisible();
         await expect(page.getByRole('dialog').getByRole('button',{name:catalog.settings.tab_encryption,exact:true})).toBeVisible();
         {
@@ -135,7 +135,7 @@ test('all 24 built language catalogs load losslessly through the real applicatio
       });
       await desktopFixture(page,{settings:{language:'en'}});await page.goto(origin);
       await page.getByRole('button',{name:'Preferences',exact:true}).click();
-      await page.getByRole('menu').getByRole('button',{name:'Preferences',exact:true}).click();
+      await page.getByRole('menu').getByRole('menuitem',{name:'Preferences',exact:true}).click();
       const choice=page.getByRole('combobox',{name:'Application Language',exact:true});
       await choice.selectOption('ar');
       await expect.poll(()=>delivered).toBe(true);await page.waitForLoadState('networkidle');

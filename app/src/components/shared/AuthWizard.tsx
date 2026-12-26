@@ -16,50 +16,40 @@ import {
     type CodeRequestResult,
 } from './auth/AuthSteps';
 
+import { Button } from '../ui/Button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/Dialog';
+import { IconButton } from '../ui/IconButton';
+import { Surface } from '../ui/Surface';
 import { Trans, useTranslation } from "react-i18next";
 import i18n from '../../i18n';
 
 function AuthThemeToggle() {
     useTranslation();
-    const { theme, toggleTheme } = useTheme();
+    const { theme, toggleTheme, customThemes, activeCustomThemeId } = useTheme();
+    const activeCustomTheme = activeCustomThemeId
+        ? customThemes.find((entry) => entry.id === activeCustomThemeId)
+        : undefined;
+    const isDark = activeCustomTheme ? activeCustomTheme.isDark : theme === 'dark';
+    const label = isDark ? i18n.t("common.switch_light") : i18n.t("common.switch_dark");
     return (
-        <button
+        <IconButton
+            size="lg"
+            label={label}
             onClick={toggleTheme}
-            className="quiet-control absolute end-4 top-[calc(1rem+env(safe-area-inset-top,24px))] z-10 flex h-9 w-9 items-center justify-center border border-app-border bg-app-surface-raised text-app-text-secondary shadow-[var(--shadow-raised)] hover:text-app-text"
-            title={theme === 'dark' ? i18n.t("common.switch_light") : i18n.t("common.switch_dark")}
-            aria-label={theme === 'dark' ? i18n.t("common.switch_light") : i18n.t("common.switch_dark")}
+            className="absolute end-4 top-[calc(1rem+env(safe-area-inset-top,24px))] z-10 !border-app-border bg-app-surface-raised shadow-[var(--shadow-raised)]"
         >
-            {theme === 'dark' ? (
+            {isDark ? (
                 <Sun className="h-4 w-4" />
             ) : (
                 <Moon className="h-4 w-4" />
             )}
-        </button>
+        </IconButton>
     );
 }
 export function AuthWizard({ onLogin }: { onLogin: () => void }) {
     const { t } = useTranslation();
     const { reducedMotion, transition } = useMotionPolicy();
     const isBrowser = typeof window !== 'undefined' && !('__TAURI_INTERNALS__' in window);
-
-    if (isBrowser) {
-        return (
-            <div className="auth-gradient flex h-full items-center justify-center p-6 text-center text-app-text">
-              <div className="quiet-raised max-w-md p-6">
-                <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-container bg-app-danger/10">
-                    <ShieldCheck className="h-6 w-6 text-app-danger" />
-                </div>
-                <h1 className="text-app-title font-semibold text-app-text">{t('auth.desktop_required')}</h1>
-                <p className="mx-auto mt-2 max-w-sm text-ui leading-relaxed text-app-text-secondary">
-                    {t('auth.desktop_required_desc')}
-                </p>
-                <div className="mt-5 rounded-control border border-app-border bg-app-surface-sunken/40 p-3 text-metadata text-app-text-secondary">
-                    {t('auth.open_window_prompt')}
-                </div>
-              </div>
-            </div>
-        )
-    }
 
     const [step, setStep] = useState<AuthStep>("setup");
     const [loading, setLoading] = useState(false);
@@ -109,6 +99,7 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
     }, [resendWait]);
 
     useEffect(() => {
+        if (isBrowser) return;
         const initStore = async () => {
             try {
                 const store = await load('config.json');
@@ -154,7 +145,7 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
             }
         };
         initStore();
-    }, []);
+    }, [isBrowser]);
 
     const saveCredentials = async () => {
         await invoke('cmd_store_api_hash', { apiHash });
@@ -417,6 +408,25 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
         }
     })();
 
+    if (isBrowser) {
+        return (
+            <div className="auth-gradient flex h-full items-center justify-center p-6 text-center text-app-text">
+              <Surface raised className="max-w-md p-6">
+                <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-container bg-app-danger/10">
+                    <ShieldCheck className="h-6 w-6 text-app-danger" />
+                </div>
+                <h1 className="text-app-title font-semibold text-app-text">{t('auth.desktop_required')}</h1>
+                <p className="mx-auto mt-2 max-w-sm text-ui leading-relaxed text-app-text-secondary">
+                    {t('auth.desktop_required_desc')}
+                </p>
+                <div className="mt-5 rounded-control border border-app-border bg-app-surface-sunken/40 p-3 text-metadata text-app-text-secondary">
+                    {t('auth.open_window_prompt')}
+                </div>
+              </Surface>
+            </div>
+        );
+    }
+
     return (
         <div className="auth-gradient relative flex h-full w-full items-center justify-center overflow-y-auto p-4 pt-[calc(1rem+env(safe-area-inset-top,24px))] text-app-text sm:p-6">
             <AuthThemeToggle />
@@ -455,7 +465,7 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
                                 <p className="text-ui text-app-text-secondary">{i18n.t("auth.please_wait")}</p>
                             </div>
 
-                            <div className="flex items-center justify-center font-mono text-3xl font-semibold tabular-nums text-app-accent">
+                            <div className="flex items-center justify-center font-mono text-3xl font-semibold tabular-nums text-app-accent-text">
                                 {Math.floor(floodWait / 60)}:{(floodWait % 60).toString().padStart(2, '0')}
                             </div>
 
@@ -529,158 +539,142 @@ export function AuthWizard({ onLogin }: { onLogin: () => void }) {
 
                 {error && (
                     <motion.div
+                        role="alert"
                         data-ui-motion
                         initial={reducedMotion ? false : { opacity: 0, y: 10 }}
                         transition={transition(120)}
                         animate={{ opacity: 1, y: 0 }}
                         className="mt-5 flex items-start gap-2 rounded-control border border-app-danger/20 bg-app-danger/10 p-3"
                     >
-                        <div className="w-1.5 h-1.5 rounded-full bg-red-500 mt-2 shrink-0" />
+                        <div aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-app-danger mt-2 shrink-0" />
                         <p className="text-ui leading-snug text-app-danger">{error}</p>
                     </motion.div>
                 )}
 
                 <div className="mt-6 border-t border-app-border-subtle pt-3 text-center">
                     <button
+                        type="button"
                         onClick={() => setShowDonate(true)}
                         className="quiet-control auth-secondary-action mx-auto px-2"
                     >
-                        <Heart className="w-3.5 h-3.5 text-red-500/80" />
+                        <Heart className="w-3.5 h-3.5 text-app-danger" />
                         {i18n.t("auth.donate")}
                     </button>
                 </div>
             </motion.div>
 
 
-            <>
-                {showHelp && (
-                    <motion.div
-                        data-ui-motion
-                        initial={reducedMotion ? false : { opacity: 0 }}
-                        transition={transition(120)}
-                        animate={{ opacity: 1 }}
-                        className="fixed inset-0 z-50 flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm"
-                        onClick={() => setShowHelp(false)}
-                    >
-                        <motion.div
-                            data-ui-motion
-                            initial={reducedMotion ? false : { scale: 0.95, opacity: 0 }}
-                            transition={transition(160)}
-                            animate={{ scale: 1, opacity: 1 }}
-                            className="quiet-raised max-h-[80vh] w-full max-w-lg overflow-y-auto p-5 sm:p-6"
-                            onClick={(e) => e.stopPropagation()}
+            <Dialog open={showHelp} onOpenChange={setShowHelp}>
+                <DialogContent
+                    zIndexClassName="z-[220]"
+                    className="max-h-[80vh] max-w-lg overflow-y-auto !p-5 sm:!p-6"
+                >
+                    <div className="mb-5 flex items-center justify-between gap-3">
+                        <DialogHeader className="min-w-0 flex-1">
+                            <DialogTitle>{i18n.t("auth.getting_started")}</DialogTitle>
+                        </DialogHeader>
+                        <IconButton
+                            label={i18n.t("auth.close_help")}
+                            onClick={() => setShowHelp(false)}
                         >
-                            <div className="mb-5 flex items-center justify-between">
-                                <h2 className="text-app-title font-semibold text-app-text">{i18n.t("auth.getting_started")}</h2>
-                                <button onClick={() => setShowHelp(false)} className="quiet-control flex h-8 w-8 items-center justify-center text-app-text-secondary hover:text-app-text" aria-label={i18n.t("auth.close_help")}>
-                                    <X className="h-4 w-4" />
-                                </button>
-                            </div>
+                            <X className="h-4 w-4" />
+                        </IconButton>
+                    </div>
 
-                            <div className="space-y-5 text-app-text">
-                                <div className="rounded-control border border-app-accent/20 bg-app-selected p-3">
-                                    <p className="text-ui leading-relaxed text-app-text-secondary">
-                                        {t('auth_copy.help_intro')}
-                                    </p>
-                                </div>
+                    <div className="space-y-5 text-app-text">
+                        <div className="rounded-control border border-app-accent/20 bg-app-selected p-3">
+                            <p className="text-ui leading-relaxed text-app-text-secondary">
+                                {t('auth_copy.help_intro')}
+                            </p>
+                        </div>
 
-                                <div className="space-y-2">
-                                    <h3 className="flex items-center gap-2 text-ui font-semibold">
-                                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-accent text-badge font-semibold text-app-accent-contrast">1</span>
-                                        {t('auth_copy.portal_heading')}
-                                    </h3>
-                                    <p className="ms-7 text-ui leading-relaxed text-app-text-secondary">
-                                        <Trans i18nKey="auth_copy.portal_instruction" components={{ portal: <button type="button" onClick={(e) => { e.preventDefault(); open('https://my.telegram.org'); }} className="cursor-pointer text-app-accent underline hover:text-app-text" /> }} />
-                                    </p>
-                                </div>
+                        <div className="space-y-2">
+                            <h3 className="flex items-center gap-2 text-ui font-semibold">
+                                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-accent text-badge font-semibold text-app-accent-contrast">1</span>
+                                {t('auth_copy.portal_heading')}
+                            </h3>
+                            <p className="ms-7 text-ui leading-relaxed text-app-text-secondary">
+                                <Trans i18nKey="auth_copy.portal_instruction" components={{ portal: <button type="button" onClick={(e) => { e.preventDefault(); open('https://my.telegram.org'); }} className="cursor-pointer text-app-accent-text underline hover:text-app-text" /> }} />
+                            </p>
+                        </div>
 
-                                <div className="space-y-2">
-                                    <h3 className="flex items-center gap-2 text-ui font-semibold">
-                                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-accent text-badge font-semibold text-app-accent-contrast">2</span>
-                                        {t('auth_copy.create_heading')}
-                                    </h3>
-                                    <p className="ms-7 text-ui leading-relaxed text-app-text-secondary">
-                                        {t('auth_copy.create_instruction')}
-                                    </p>
-                                </div>
+                        <div className="space-y-2">
+                            <h3 className="flex items-center gap-2 text-ui font-semibold">
+                                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-accent text-badge font-semibold text-app-accent-contrast">2</span>
+                                {t('auth_copy.create_heading')}
+                            </h3>
+                            <p className="ms-7 text-ui leading-relaxed text-app-text-secondary">
+                                {t('auth_copy.create_instruction')}
+                            </p>
+                        </div>
 
-                                <div className="space-y-2">
-                                    <h3 className="flex items-center gap-2 text-ui font-semibold">
-                                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-accent text-badge font-semibold text-app-accent-contrast">3</span>
-                                        {t('auth_copy.copy_heading')}
-                                    </h3>
-                                    <p className="ms-7 text-ui leading-relaxed text-app-text-secondary">
-                                        {t('auth_copy.copy_instruction', { apiId: t('auth.api_id'), apiHash: t('auth.api_hash') })}
-                                    </p>
-                                </div>
+                        <div className="space-y-2">
+                            <h3 className="flex items-center gap-2 text-ui font-semibold">
+                                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-accent text-badge font-semibold text-app-accent-contrast">3</span>
+                                {t('auth_copy.copy_heading')}
+                            </h3>
+                            <p className="ms-7 text-ui leading-relaxed text-app-text-secondary">
+                                {t('auth_copy.copy_instruction', { apiId: t('auth.api_id'), apiHash: t('auth.api_hash') })}
+                            </p>
+                        </div>
 
-                                <div className="rounded-control border border-app-border bg-app-surface-sunken/35 p-3">
-                                    <p className="text-metadata leading-relaxed text-app-text-secondary">
-                                        <strong>{t('auth_copy.privacy')}</strong> {i18n.t("auth.privacy_note")}
-                                    </p>
-                                </div>
+                        <div className="rounded-control border border-app-border bg-app-surface-sunken/35 p-3">
+                            <p className="text-metadata leading-relaxed text-app-text-secondary">
+                                <strong>{t('auth_copy.privacy')}</strong> {i18n.t("auth.privacy_note")}
+                            </p>
+                        </div>
 
-                                <button
-                                    type="button"
-                                    onClick={(e) => { e.preventDefault(); open('https://my.telegram.org'); }}
-                                    className="quiet-control auth-primary-action"
-                                >
-                                    <ExternalLink className="w-4 h-4" />
-                                    {t('auth_copy.open_portal')}
-                                </button>
-                            </div>
-                        </motion.div>
-                    </motion.div>
-                )}
-            </>
-
-            <>
-                {showDonate && (
-                    <motion.div
-                        data-ui-motion
-                        initial={reducedMotion ? false : { opacity: 0 }}
-                        transition={transition(120)}
-                        animate={{ opacity: 1 }}
-                        className="fixed inset-0 z-50 flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm"
-                        onClick={() => setShowDonate(false)}
-                    >
-                        <motion.div
-                            data-ui-motion
-                            initial={reducedMotion ? false : { scale: 0.95, opacity: 0 }}
-                            transition={transition(160)}
-                            animate={{ scale: 1, opacity: 1 }}
-                            className="quiet-raised w-full max-w-sm p-5"
-                            onClick={(e) => e.stopPropagation()}
+                        <Button
+                            variant="primary"
+                            size="lg"
+                            leadingIcon={<ExternalLink className="w-4 h-4" />}
+                            onClick={(e) => { e.preventDefault(); open('https://my.telegram.org'); }}
+                            className="w-full"
                         >
-                            <div className="relative mb-5 flex items-center justify-center">
-                                <h2 className="text-center text-app-title font-semibold text-app-text">
-                                    {t('supporter_license.auth_title')}
-                                </h2>
-                                <button onClick={() => setShowDonate(false)} className="quiet-control absolute end-0 flex h-8 w-8 items-center justify-center text-app-text-secondary hover:text-app-text" aria-label={t('supporter_license.auth_close')}>
-                                    <X className="h-4 w-4" />
-                                </button>
-                            </div>
+                            {t('auth_copy.open_portal')}
+                        </Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
 
-                            <div className="space-y-4 text-center">
-                                <p className="mb-5 text-ui leading-relaxed text-app-text-secondary">
-                                    {t('supporter_license.auth_description')}
-                                </p>
+            <Dialog open={showDonate} onOpenChange={setShowDonate}>
+                <DialogContent
+                    zIndexClassName="z-[220]"
+                    className="max-w-sm !p-5"
+                >
+                    <div className="relative mb-5 flex items-center justify-center">
+                        <DialogHeader className="min-w-0 text-center">
+                            <DialogTitle className="px-8 text-center">
+                                {t('supporter_license.auth_title')}
+                            </DialogTitle>
+                        </DialogHeader>
+                        <IconButton
+                            label={t('supporter_license.auth_close')}
+                            onClick={() => setShowDonate(false)}
+                            className="absolute end-0 top-1/2 -translate-y-1/2"
+                        >
+                            <X className="h-4 w-4" />
+                        </IconButton>
+                    </div>
 
-                                <div className="space-y-4">
-                                    <a href="#" onClick={(e) => { e.preventDefault(); open('https://link.trustwallet.com/send?address=ltc1q6wkr5ac4u0pxx4hx7xgwn0gsaku25ws0df73rp&asset=c2'); }} className="block hover:opacity-80 transition-opacity">
-                                        <img src="/donation/ltc.svg" alt={t('supporter_license.donate_ltc')} className="mx-auto h-[28px]" />
-                                    </a>
+                    <div className="space-y-4 text-center">
+                        <DialogDescription className="mb-5">
+                            {t('supporter_license.auth_description')}
+                        </DialogDescription>
 
-                                    <a href="#" onClick={(e) => { e.preventDefault(); open('https://link.trustwallet.com/send?asset=c0&address=bc1q5pt7m2fk6w0dzsnf6vvd5k6nw5k44785286ujy'); }} className="block hover:opacity-80 transition-opacity">
-                                        <img src="/donation/btc.svg" alt={t('supporter_license.donate_btc')} className="mx-auto h-[28px]" />
-                                    </a>
-                                    <p className="text-metadata leading-5 text-app-text-tertiary">{t('supporter_license.auth_crypto_note')}</p>
-                                </div>
-                            </div>
-                        </motion.div>
-                    </motion.div>
-                )}
-            </>
+                        <div className="space-y-4">
+                            <a href="#" onClick={(e) => { e.preventDefault(); open('https://link.trustwallet.com/send?address=ltc1q6wkr5ac4u0pxx4hx7xgwn0gsaku25ws0df73rp&asset=c2'); }} className="block hover:opacity-80 transition-opacity">
+                                <img src="/donation/ltc.svg" alt={t('supporter_license.donate_ltc')} className="mx-auto h-[28px]" />
+                            </a>
+
+                            <a href="#" onClick={(e) => { e.preventDefault(); open('https://link.trustwallet.com/send?asset=c0&address=bc1q5pt7m2fk6w0dzsnf6vvd5k6nw5k44785286ujy'); }} className="block hover:opacity-80 transition-opacity">
+                                <img src="/donation/btc.svg" alt={t('supporter_license.donate_btc')} className="mx-auto h-[28px]" />
+                            </a>
+                            <p className="text-metadata leading-5 text-app-text-tertiary">{t('supporter_license.auth_crypto_note')}</p>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
 
         </div>
     );

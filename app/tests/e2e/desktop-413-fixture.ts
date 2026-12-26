@@ -26,6 +26,7 @@ export async function desktopFixture(page: Page, options: {
   nativeDrag?: boolean;
   holdRetry?: boolean;
   failRetryIds?: string[];
+  holdShares?: boolean;
   transfers?: Array<Record<string, unknown>>;
   files?: Array<Record<string, unknown>>;
 } = {}) {
@@ -54,6 +55,8 @@ export async function desktopFixture(page: Page, options: {
     const passphraseGate = new Promise<void>(resolve => { releasePassphrases = resolve; });
     let releaseEncryptionCapabilities: (() => void) | undefined;
     const encryptionCapabilitiesGate = new Promise<void>(resolve => { releaseEncryptionCapabilities = resolve; });
+    let releaseShares: (() => void) | undefined;
+    const shareGate = new Promise<void>(resolve => { releaseShares = resolve; });
     const state = {
       holdRetry: options.holdRetry ?? false, failRetryIds: options.failRetryIds ?? [], nextPromptToken: 700,
       archiveFailIndex: -1, archiveHoldIndex: -1, releaseArchive: () => releaseArchive(),
@@ -81,9 +84,11 @@ export async function desktopFixture(page: Page, options: {
       update: options.update ?? false, stores, calls: [] as { command: string; args: any }[],
       transfers: (options.transfers ?? []).map(transfer => ({ ownerId: '101', revision: 1, ...transfer })) as Array<Record<string, any>>,
       completedFileRequests: [] as { ownerId: string; requestId: string }[],
+      holdShares: options.holdShares ?? false,
       releaseFiles: () => { state.holdFiles = false; releaseFiles?.(); },
       releaseSupporter: () => { state.holdSupporter = false; releaseSupporter?.(); },
       releaseSettings: () => { state.holdSettings = false; releaseSettings?.(); },
+      releaseShares: () => { state.holdShares = false; releaseShares?.(); },
       emit: (event: string, payload: any) => {
         for (const [id, listener] of listeners) if (listener.event === event) callbacks.get(listener.handler)?.({ id, event, payload });
       },
@@ -216,6 +221,23 @@ export async function desktopFixture(page: Page, options: {
           }
           if (command === 'cmd_get_enriched_folders' || command === 'cmd_scan_folders') return [{ id: 9, name: 'Photos', file_count: options.files?.length ?? 1 }];
           if (['cmd_get_groups', 'cmd_get_cached_files', 'cmd_get_sync_pairs', 'cmd_get_sync_jobs', 'cmd_list_shares', 'cmd_list_cached_files'].includes(command)) return [];
+          if (command === 'cmd_create_share') {
+            if (state.holdShares) await shareGate;
+            const id = `fixture-share-${args.messageId}`;
+            return {
+              id,
+              owner_id: args.ownerId ?? state.owner,
+              folder_id: args.folderId ?? null,
+              message_id: args.messageId,
+              file_name: args.fileName,
+              file_size: args.fileSize ?? 1024,
+              created_at: 1_790_000_000,
+              expires_at: args.expiryHours ? 1_790_000_000 + args.expiryHours * 3600 : null,
+              revoked: false,
+              has_password: Boolean(args.password),
+              link: `http://127.0.0.1:14201/d/${id}`,
+            };
+          }
           if (command === 'cmd_get_file_activity') return files(9);
           if (command === 'cmd_get_files') {
             const owner = args.ownerId;
@@ -271,5 +293,5 @@ export async function nativeCalls(page: Page, command: string) {
 
 export async function openSettings(page: Page) {
   await page.getByRole('button', { name: 'Preferences', exact: true }).click();
-  await page.getByRole('menu').getByRole('button', { name: 'Preferences', exact: true }).click();
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Preferences', exact: true }).click();
 }

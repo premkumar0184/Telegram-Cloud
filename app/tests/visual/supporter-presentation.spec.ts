@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const locale of ['en', 'de', 'ar', 'ja', 'hi']) {
-  test(`weekly offer is centered, readable, and dismissible in ${locale}`, async ({ page }) => {
+  test(`weekly offer is centered, readable, and dismissible in ${locale}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 700 });
     await page.goto(`/?a11y-fixture=supporter&locale=${locale}`);
     await page.locator(`[data-supporter-fixture-ready="${locale}"]`).waitFor();
@@ -32,7 +32,7 @@ for (const locale of ['en', 'de', 'ar', 'ja', 'hi']) {
     await expect(dialog.locator('[data-modal-autofocus]')).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(dialog.locator(':focus')).toBeVisible();
-    await page.screenshot({ path: `/tmp/telegram-drive-weekly-${locale}.png` });
+    await page.screenshot({ path: testInfo.outputPath(`telegram-drive-weekly-${locale}.png`) });
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   });
@@ -49,7 +49,7 @@ test('weekly link opens and focuses the existing desktop license section', async
 
 for (const purchase of ['desktop']) {
   for (const locale of ['es', 'ar', 'ja']) {
-    test(`${purchase} purchase explanation fits in ${locale}`, async ({ page }) => {
+    test(`${purchase} purchase explanation fits in ${locale}`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width: purchase === 'desktop' ? 1000 : 390, height: 800 });
       await page.goto(`/?a11y-fixture=supporter&purchase=${purchase}&locale=${locale}`);
       await page.locator(`[data-supporter-fixture-ready="${locale}"]`).waitFor();
@@ -57,13 +57,13 @@ for (const purchase of ['desktop']) {
       await expect(content).toBeVisible();
       await expect(content).not.toContainText('supporter_license.');
       expect(await content.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      await page.screenshot({ path: `/tmp/telegram-drive-purchase-${purchase}-${locale}.png`, fullPage: true });
+      await page.screenshot({ path: testInfo.outputPath(`telegram-drive-purchase-${purchase}-${locale}.png`), fullPage: true });
     });
   }
 }
 
 for (const purchase of ['desktop']) {
-  test(`${purchase} purchased license is a compact confirmation with recovery details`, async ({ page }) => {
+  test(`${purchase} purchased license is a compact confirmation with recovery details`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: purchase === 'desktop' ? 1280 : 390, height: purchase === 'desktop' ? 900 : 800 });
     await page.goto(`/?a11y-fixture=supporter&purchase=${purchase}&license=purchased`);
     await expect(page.getByRole('heading', { name: 'Lifetime license purchased' })).toBeVisible();
@@ -71,9 +71,9 @@ for (const purchase of ['desktop']) {
     await expect(page.getByRole('checkbox')).toBeHidden();
     const details = page.locator('details').filter({ has: page.getByText('License details and recovery', { exact: true }) });
     expect(await details.evaluate(el => (el as HTMLDetailsElement).open)).toBe(false);
-    await page.screenshot({ path: `/tmp/telegram-drive-license-purchased-${purchase}.png`, fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath(`telegram-drive-license-purchased-${purchase}.png`), fullPage: true });
     await details.locator('summary').click();
     await expect(details.getByRole('button', { name: 'Refresh verification' })).toBeVisible();
-    await page.screenshot({ path: `/tmp/telegram-drive-license-details-${purchase}.png`, fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath(`telegram-drive-license-details-${purchase}.png`), fullPage: true });
   });
 }

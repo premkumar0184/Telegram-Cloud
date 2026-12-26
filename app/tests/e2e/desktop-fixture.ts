@@ -350,5 +350,5 @@ export async function nativeCalls(page: Page, command: string) {
 
 export async function openSettings(page: Page) {
   await page.getByRole('button', { name: 'Preferences', exact: true }).click();
-  await page.getByRole('menu').getByRole('button', { name: 'Preferences', exact: true }).click();
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Preferences', exact: true }).click();
 }

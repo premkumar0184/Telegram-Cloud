@@ -1,16 +1,18 @@
 import { sourceFolder } from '../../../services/fileIdentity';
-import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import { lazy, useState, useMemo, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
 import { Plus, ArrowUpDown, ArrowUp, ArrowDown, FolderUp } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useTranslation } from 'react-i18next';
 import { useSettings } from '../../../context/SettingsContext';
 import { FileCard } from './FileCard';
 import { EmptyState } from './EmptyState';
-import { TelegramFile, TelegramFolder } from '../../../types';
-import { ContextMenu } from './ContextMenu';
+import { TelegramFile, TelegramFolder, type SmartView } from '../../../types';
 import { FileListItem } from './FileListItem';
 import { Skeleton } from '../../ui';
+import { LazyFeatureBoundary } from '../../shared/LazyFeatureBoundary';
 import { quietMetrics } from '../../../design/contracts';
+
+const LazyContextMenu = lazy(() => import('./ContextMenu').then(module => ({ default: module.ContextMenu })));
 
 export type SortField = 'name' | 'size' | 'date';
 export type SortDirection = 'asc' | 'desc';
@@ -28,10 +30,12 @@ interface FileExplorerProps {
     viewMode: 'grid' | 'list';
     selectedIds: number[];
     activeFolderId: number | null;
+    activeSmartView?: SmartView | null;
     onFileClick: (e: React.MouseEvent, file: TelegramFile, orderedFiles: TelegramFile[]) => void;
     onDelete: (file: TelegramFile) => void;
     onDownload: (file: TelegramFile) => void;
     onPreview: (file: TelegramFile, orderedFiles?: TelegramFile[]) => void;
+    onOpenFolder?: (file: TelegramFile) => void;
     onManualUpload: () => void;
     onFolderUpload: () => void;
     showFolderUpload: boolean;
@@ -51,21 +55,19 @@ interface FileExplorerProps {
 }
 
 
-function useGridColumns(containerRef: React.RefObject<HTMLDivElement | null>) {
+function useGridColumns(containerEl: HTMLDivElement | null) {
     const [columns, setColumns] = useState(4);
     const [containerWidth, setContainerWidth] = useState(800);
 
     useEffect(() => {
-        if (!containerRef.current) return;
+        if (!containerEl) return;
 
         const updateColumns = () => {
-            const el = containerRef.current;
-            if (!el) return;
             // clientWidth includes padding — subtract it so card size
             // calculations match the actual grid content area.
-            const cs = getComputedStyle(el);
+            const cs = getComputedStyle(containerEl);
             const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-            const width = el.clientWidth - padX;
+            const width = containerEl.clientWidth - padX;
             setContainerWidth(width > 0 ? width : 800);
             if (width < 640) setColumns(2);
             else if (width < 768) setColumns(3);
@@ -76,24 +78,41 @@ function useGridColumns(containerRef: React.RefObject<HTMLDivElement | null>) {
 
         updateColumns();
         const observer = new ResizeObserver(updateColumns);
-        observer.observe(containerRef.current);
+        observer.observe(containerEl);
         return () => observer.disconnect();
-    }, [containerRef]);
+    }, [containerEl]);
 
     return { columns, containerWidth };
 }
 
 export function FileExplorer({
-    files, loading, showEmptyFolder = true, error, viewMode, selectedIds, activeFolderId,
-    onFileClick, onDelete, onDownload, onPreview, onManualUpload, onFolderUpload, showFolderUpload, onToggleSelection, onShare, onRename, onFileMove,
-    folders, cardScale, sortField, sortDirection, onSortChange, onToggleFavorite, onTogglePinned, syncProgress, selectionDisabled = false
-}: FileExplorerProps) {
-    const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: TelegramFile } | null>(null);
+    files, loading, showEmptyFolder = true, error, viewMode, selectedIds, activeFolderId, activeSmartView = null,
+    onFileClick, onDelete, onDownload, onPreview, onOpenFolder, onManualUpload, onFolderUpload, showFolderUpload, onToggleSelection, onShare, onRename, onFileMove,
+    folders, cardScale, sortField, sortDirection, onSortChange, onToggleFavorite, onTogglePinned, syncProgress, selectionDisabled = false,
+    searchScope = 'folder'
+}: FileExplorerProps & { searchScope?: 'folder' | 'all' }) {
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [menuRequested, setMenuRequested] = useState(false);
+    const [menuPoint, setMenuPoint] = useState<{
+        x: number;
+        y: number;
+        file: TelegramFile;
+        align: 'start' | 'end';
+    } | null>(null);
+    const menuDismissReadyRef = useRef(false);
+    const returnFocusTargetRef = useRef<HTMLElement | null>(null);
+    const activeTriggerElRef = useRef<HTMLElement | null>(null);
+    const suppressedPressEventRef = useRef<Event | null>(null);
     const { t } = useTranslation();
     const { settings } = useSettings();
 
-    const parentRef = useRef<HTMLDivElement>(null);
-    const { columns: baseColumns, containerWidth } = useGridColumns(parentRef);
+    const parentRef = useRef<HTMLDivElement | null>(null);
+    const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
+    const handleScrollRef = useCallback((el: HTMLDivElement | null) => {
+        parentRef.current = el;
+        setContainerEl(el);
+    }, []);
+    const { columns: baseColumns, containerWidth } = useGridColumns(containerEl);
 
     // Scale columns by cardScale: higher scale = fewer columns = larger cards.
     // Keep a compact protected footprint so 50–75% zoom can add columns while
@@ -105,11 +124,117 @@ export function FileExplorer({
     const cardWidth = (containerWidth - (GRID_GAP * (columns - 1))) / columns;
     const cardHeight = Math.max(MIN_CARD_HEIGHT, cardWidth * 0.75); // 4:3 until the protected minimum
 
+    useLayoutEffect(() => {
+        if (!menuOpen) return;
+        const handlePendingKeyDown = (event: KeyboardEvent) => {
+            if (menuDismissReadyRef.current) return;
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                setMenuOpen(false);
+                returnFocusTargetRef.current?.focus();
+                return;
+            }
+            if (
+                event.key === 'Delete'
+                || event.key === 'Backspace'
+                || event.key === 'F2'
+                || event.key === 'Enter'
+                || ((event.metaKey || event.ctrlKey) && ['a', 'd', 'f', 's'].includes(event.key.toLowerCase()))
+                || event.key === '?'
+                || (event.key === '/' && event.shiftKey)
+            ) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        };
+        const handlePendingPointerDown = (event: PointerEvent) => {
+            if (menuDismissReadyRef.current) return;
+            const target = event.target;
+            if (target instanceof Node && activeTriggerElRef.current?.contains(target)) {
+                suppressedPressEventRef.current = event;
+            }
+            setMenuOpen(false);
+        };
+        window.addEventListener('keydown', handlePendingKeyDown, true);
+        window.addEventListener('pointerdown', handlePendingPointerDown, true);
+        return () => {
+            window.removeEventListener('keydown', handlePendingKeyDown, true);
+            window.removeEventListener('pointerdown', handlePendingPointerDown, true);
+        };
+    }, [menuOpen]);
+
+    const handleMenuOpenChange = useCallback((
+        nextOpen: boolean,
+        eventDetails?: { reason?: string; event?: Event },
+    ) => {
+        const target = eventDetails?.event?.target;
+        if (
+            !nextOpen
+            && eventDetails?.reason === 'outside-press'
+            && target instanceof Node
+            && activeTriggerElRef.current?.contains(target)
+        ) {
+            suppressedPressEventRef.current = eventDetails.event ?? null;
+        } else if (nextOpen) {
+            suppressedPressEventRef.current = null;
+        }
+        setMenuOpen(nextOpen);
+    }, []);
+
+    const handleActionsPointerDownCapture = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+        if (suppressedPressEventRef.current && suppressedPressEventRef.current !== e.nativeEvent) {
+            suppressedPressEventRef.current = null;
+        }
+    }, []);
+
     const handleContextMenu = useCallback((e: React.MouseEvent, file: TelegramFile) => {
         e.preventDefault();
         e.stopPropagation();
-        setContextMenu({ x: e.clientX, y: e.clientY, file });
-    }, []);
+        const targetEl = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
+        const isTriggerButton = e.type === 'click';
+
+        if (isTriggerButton) {
+            if (e.detail > 0 && suppressedPressEventRef.current) {
+                suppressedPressEventRef.current = null;
+                return;
+            }
+            suppressedPressEventRef.current = null;
+            if (menuOpen && activeTriggerElRef.current === targetEl) {
+                setMenuOpen(false);
+                return;
+            }
+        } else {
+            suppressedPressEventRef.current = null;
+        }
+
+        let x = e.clientX ?? 0;
+        let y = e.clientY ?? 0;
+        if (x <= 0 && y <= 0) {
+            const rect = targetEl?.getBoundingClientRect();
+            const isRtl = document.documentElement.dir === 'rtl';
+            if (rect) {
+                x = isTriggerButton
+                    ? (isRtl ? rect.left : rect.right)
+                    : rect.left + Math.min(28, rect.width / 2);
+                y = isTriggerButton ? rect.bottom : rect.top + rect.height / 2;
+            } else {
+                x = 16;
+                y = 16;
+            }
+        }
+
+        activeTriggerElRef.current = isTriggerButton ? targetEl : null;
+        returnFocusTargetRef.current = targetEl;
+        setMenuPoint({
+            x,
+            y,
+            file,
+            align: isTriggerButton ? 'end' : 'start',
+        });
+        setMenuRequested(true);
+        setMenuOpen(true);
+    }, [menuOpen]);
 
     const sortedFiles = useMemo(() => {
         return [...files].sort((a, b) => {
@@ -168,29 +293,41 @@ export function FileExplorer({
         overscan: 5,
     });
 
-    useEffect(() => {
-        if (parentRef.current) {
-            parentRef.current.scrollTop = 0;
+    const scopeKey = `${activeFolderId ?? 'home'}:${activeSmartView ?? ''}:${searchScope}`;
+    const lastResetScopeRef = useRef(scopeKey);
+    const pendingScrollResetRef = useRef(false);
+
+    useLayoutEffect(() => {
+        if (lastResetScopeRef.current !== scopeKey) {
+            lastResetScopeRef.current = scopeKey;
+            pendingScrollResetRef.current = true;
         }
-        gridVirtualizer.scrollToOffset(0);
-        listVirtualizer.scrollToOffset(0);
-    }, [activeFolderId, gridVirtualizer, listVirtualizer]);
+        const el = parentRef.current;
+        if (pendingScrollResetRef.current && el && containerEl === el) {
+            pendingScrollResetRef.current = false;
+            el.scrollTop = 0;
+            gridVirtualizer.scrollToOffset(0);
+            listVirtualizer.scrollToOffset(0);
+        }
+    }, [scopeKey, containerEl, gridVirtualizer, listVirtualizer]);
 
     // Remeasure the grid virtualizer when columns or cardHeight changes to prevent overlapping
-    useEffect(() => {
-        gridVirtualizer.measure();
-    }, [columns, cardHeight, gridVirtualizer]);
+    useLayoutEffect(() => {
+        if (viewMode === 'grid') {
+            gridVirtualizer.measure();
+        }
+    }, [columns, cardHeight, viewMode, gridVirtualizer]);
 
     const SortIcon = ({ field }: { field: SortField }) => {
-        if (sortField !== field) return <ArrowUpDown className="h-3 w-3 opacity-40" />;
+        if (sortField !== field) return <ArrowUpDown className="h-3 w-3 opacity-40" aria-hidden="true" />;
         return sortDirection === 'asc'
-            ? <ArrowUp className="h-3 w-3 text-app-accent" />
-            : <ArrowDown className="h-3 w-3 text-app-accent" />;
+            ? <ArrowUp className="h-3 w-3 text-app-accent-text" aria-hidden="true" />
+            : <ArrowDown className="h-3 w-3 text-app-accent-text" aria-hidden="true" />;
     };
 
     if (loading || (!error && syncProgress?.active && files.length === 0)) {
         return (
-            <div className="custom-scrollbar flex-1 overflow-hidden p-3" aria-label={t('common.loading')}>
+            <div className="custom-scrollbar flex-1 overflow-hidden p-3" role="status" aria-label={t('common.loading')}>
                 {viewMode === 'grid' ? (
                     <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3">
                         {Array.from({ length: 12 }, (_, index) => (
@@ -224,20 +361,25 @@ export function FileExplorer({
         if (!showEmptyFolder) return null;
         return (
             <div className="flex-1 overflow-auto p-3">
-                <EmptyState onUpload={onManualUpload} />
+                <EmptyState onUpload={onManualUpload} smartView={Boolean(activeSmartView)} />
             </div>
         );
     }
 
     return (
         <div
-            ref={parentRef}
+            ref={handleScrollRef}
             data-testid="file-explorer"
+            onPointerDownCapture={(e) => {
+                if (suppressedPressEventRef.current && suppressedPressEventRef.current !== e.nativeEvent) {
+                    suppressedPressEventRef.current = null;
+                }
+            }}
             className="custom-scrollbar flex-1 overflow-auto p-3"
         >
             {syncProgress?.active && syncProgress.count > 0 && (
-                <div className="sticky top-0 z-10 mx-auto mb-3 flex w-fit items-center gap-2 rounded-full border border-app-accent/20 bg-app-surface-raised px-3 py-1.5 text-xs text-app-text-secondary shadow-lg" role="status" aria-live="polite">
-                    <span className="h-2 w-2 animate-pulse rounded-full bg-app-accent" />
+                <div className="sticky top-0 z-10 mx-auto mb-3 flex w-fit items-center gap-2 rounded-full border border-app-accent/25 bg-app-surface-raised px-3 py-1.5 text-metadata tabular-nums text-app-text-secondary shadow-[var(--shadow-raised)]" role="status" aria-live="polite">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-app-accent motion-reduce:animate-none" aria-hidden="true" />
                     Syncing {syncProgress.count.toLocaleString()} messages…
                 </div>
             )}
@@ -265,12 +407,13 @@ export function FileExplorer({
                                             return (
                                                 <button
                                                     key="upload"
+                                                    type="button"
                                                     onClick={(e) => { e.stopPropagation(); onManualUpload(); }}
-                                                    className="quiet-control group flex min-w-0 flex-col items-center justify-center overflow-hidden border border-dashed border-app-border-subtle bg-app-surface/25 text-app-text-secondary hover:border-app-accent/45 hover:bg-app-surface/50 hover:text-app-accent"
+                                                    className="group flex min-w-0 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-container border border-dashed border-app-border bg-app-surface/30 px-2 text-app-text-secondary transition-colors hover:border-app-accent/50 hover:bg-app-surface/60 hover:text-app-accent-text"
                                                     style={{ height: `${cardHeight}px` }}
                                                 >
-                                                    <Plus className="mb-1.5 h-6 w-6" />
-                                                    <span className="text-ui font-medium">{t('common.upload_file')}</span>
+                                                    <Plus className="mb-1.5 h-6 w-6 shrink-0" aria-hidden="true" />
+                                                    <span className="max-w-full truncate text-ui font-medium">{t('common.upload_file')}</span>
                                                 </button>
                                             );
                                         }
@@ -278,12 +421,13 @@ export function FileExplorer({
                                             return (
                                                 <button
                                                     key="upload-folder"
+                                                    type="button"
                                                     onClick={(e) => { e.stopPropagation(); onFolderUpload(); }}
-                                                    className="quiet-control group flex min-w-0 flex-col items-center justify-center overflow-hidden border border-dashed border-app-border-subtle bg-app-surface/25 text-app-text-secondary hover:border-app-accent/45 hover:bg-app-surface/50 hover:text-app-accent"
+                                                    className="group flex min-w-0 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-container border border-dashed border-app-border bg-app-surface/30 px-2 text-app-text-secondary transition-colors hover:border-app-accent/50 hover:bg-app-surface/60 hover:text-app-accent-text"
                                                     style={{ height: `${cardHeight}px` }}
                                                 >
-                                                    <FolderUp className="mb-1.5 h-6 w-6" />
-                                                    <span className="text-ui font-medium">{t('common.upload_folder')}</span>
+                                                    <FolderUp className="mb-1.5 h-6 w-6 shrink-0" aria-hidden="true" />
+                                                    <span className="max-w-full truncate text-ui font-medium">{t('common.upload_folder')}</span>
                                                 </button>
                                             );
                                         }
@@ -315,15 +459,15 @@ export function FileExplorer({
             ) : (
                 <div className="flex w-full flex-col overflow-hidden border-y border-app-border-subtle">
                     {/* List Header */}
-                    <div className="grid h-8 grid-cols-[1.75rem_minmax(0,1fr)_2rem] sm:grid-cols-[1.75rem_minmax(0,2fr)_6rem_8rem_2rem] items-center gap-3 border-b border-app-border-subtle bg-app-surface-sunken/20 px-3 text-metadata font-medium text-app-text-secondary select-none">
+                    <div className="grid h-8 grid-cols-[1.75rem_minmax(0,1fr)_2rem] sm:grid-cols-[1.75rem_minmax(0,2fr)_6rem_8rem_2rem] items-center gap-3 border-b border-app-border bg-app-surface/45 px-3 text-metadata font-medium text-app-text-secondary select-none">
                         <div aria-hidden="true" />
-                        <button onClick={() => onSortChange('name')} className="flex items-center gap-1 transition-colors hover:text-app-text">
+                        <button type="button" onClick={() => onSortChange('name')} className="flex cursor-pointer items-center gap-1 transition-colors hover:text-app-text">
                             {t('common.name')} <SortIcon field="name" />
                         </button>
-                        <button onClick={() => onSortChange('size')} className="hidden sm:flex items-center justify-end gap-1 transition-colors hover:text-app-text">
+                        <button type="button" onClick={() => onSortChange('size')} className="hidden cursor-pointer sm:flex items-center justify-end gap-1 transition-colors hover:text-app-text">
                             {t('common.size')} <SortIcon field="size" />
                         </button>
-                        <button onClick={() => onSortChange('date')} className="hidden sm:flex items-center justify-end gap-1 transition-colors hover:text-app-text">
+                        <button type="button" onClick={() => onSortChange('date')} className="hidden cursor-pointer sm:flex items-center justify-end gap-1 transition-colors hover:text-app-text">
                             {t('common.date')} <SortIcon field="date" />
                         </button>
                         <div aria-hidden="true" />
@@ -343,10 +487,11 @@ export function FileExplorer({
                                         style={{ transform: `translateY(${virtualItem.start}px)` }}
                                     >
                                         <button
+                                            type="button"
                                             onClick={(e) => { e.stopPropagation(); onManualUpload(); }}
-                                        className="flex h-10 w-full cursor-pointer items-center gap-3 border-b border-dashed border-app-border-subtle px-3 text-app-text-secondary hover:bg-app-hover hover:text-app-text"
+                                            className="flex h-10 w-full cursor-pointer items-center gap-3 border-b border-dashed border-app-border-subtle px-3 text-app-text-secondary transition-colors hover:bg-app-hover hover:text-app-text"
                                         >
-                                            <div className="flex h-5 w-5 items-center justify-center"><Plus className="h-3.5 w-3.5" /></div>
+                                            <div className="flex h-5 w-5 items-center justify-center"><Plus className="h-3.5 w-3.5" aria-hidden="true" /></div>
                                             <span className="text-ui font-medium">{t('common.upload_file')}...</span>
                                         </button>
                                     </div>
@@ -360,10 +505,11 @@ export function FileExplorer({
                                         style={{ transform: `translateY(${virtualItem.start}px)` }}
                                     >
                                         <button
+                                            type="button"
                                             onClick={(e) => { e.stopPropagation(); onFolderUpload(); }}
-                                        className="flex h-10 w-full cursor-pointer items-center gap-3 border-b border-dashed border-app-border-subtle px-3 text-app-text-secondary hover:bg-app-hover hover:text-app-text"
+                                            className="flex h-10 w-full cursor-pointer items-center gap-3 border-b border-dashed border-app-border-subtle px-3 text-app-text-secondary transition-colors hover:bg-app-hover hover:text-app-text"
                                         >
-                                            <div className="flex h-5 w-5 items-center justify-center"><FolderUp className="h-3.5 w-3.5" /></div>
+                                            <div className="flex h-5 w-5 items-center justify-center"><FolderUp className="h-3.5 w-3.5" aria-hidden="true" /></div>
                                             <span className="text-ui font-medium">{t('common.upload_folder')}...</span>
                                         </button>
                                     </div>
@@ -381,6 +527,9 @@ export function FileExplorer({
                                         selectedIds={selectedIds}
                                         onFileClick={(e, clickedFile) => onFileClick(e, clickedFile, sortedFiles)}
                                         handleContextMenu={handleContextMenu}
+                                        activeFolderId={sourceFolder(file, activeFolderId)}
+                                        isContextMenuOpen={menuOpen && menuPoint?.file.id === file.id && (menuPoint.file.folder_id ?? null) === (file.folder_id ?? null)}
+                                        onActionsPointerDownCapture={handleActionsPointerDownCapture}
                                         disableDrag={selectionDisabled}
                                     />
                                 </div>
@@ -390,51 +539,62 @@ export function FileExplorer({
                 </div>
             )}
 
-            {contextMenu && (
-                <ContextMenu
-                    x={contextMenu.x}
-                    y={contextMenu.y}
-                    file={contextMenu.file}
-                    onClose={() => setContextMenu(null)}
-                    onDownload={() => {
-                        onDownload(contextMenu.file);
-                        setContextMenu(null);
-                    }}
-                    onDelete={() => {
-                        onDelete(contextMenu.file);
-                        setContextMenu(null);
-                    }}
-                    onPreview={() => {
-                        if (contextMenu.file.type === 'folder') {
-                             onFileClick({ preventDefault: () => { }, stopPropagation: () => { } } as React.MouseEvent, contextMenu.file, sortedFiles);
-                        } else {
-                            handlePreviewRequest(contextMenu.file);
-                        }
-                        setContextMenu(null);
-                    }}
-                    onShare={onShare ? () => {
-                        onShare(contextMenu.file);
-                        setContextMenu(null);
-                    } : undefined}
-                    onRename={onRename ? () => {
-                        onRename(contextMenu.file);
-                        setContextMenu(null);
-                    } : undefined}
-                    onMove={onFileMove ? () => {
-                        onFileMove(contextMenu.file);
-                        setContextMenu(null);
-                    } : undefined}
-                    folders={folders}
-                    activeFolderId={activeFolderId}
-                    onToggleFavorite={onToggleFavorite ? () => {
-                        onToggleFavorite(contextMenu.file);
-                        setContextMenu(null);
-                    } : undefined}
-                    onTogglePinned={onTogglePinned ? () => {
-                        onTogglePinned(contextMenu.file);
-                        setContextMenu(null);
-                    } : undefined}
-                />
+            {menuRequested && menuPoint && (
+                <LazyFeatureBoundary loadingFallback={null}>
+                    <LazyContextMenu
+                        open={menuOpen}
+                        onOpenChange={handleMenuOpenChange}
+                        menuDismissReadyRef={menuDismissReadyRef}
+                        returnFocusTargetRef={returnFocusTargetRef}
+                        x={menuPoint.x}
+                        y={menuPoint.y}
+                        align={menuPoint.align}
+                        file={menuPoint.file}
+                        onClose={() => setMenuOpen(false)}
+                        onDownload={() => {
+                            onDownload(menuPoint.file);
+                            setMenuOpen(false);
+                        }}
+                        onDelete={() => {
+                            onDelete(menuPoint.file);
+                            setMenuOpen(false);
+                        }}
+                        onPreview={() => {
+                            if (menuPoint.file.type === 'folder') {
+                                if (onOpenFolder) {
+                                    onOpenFolder(menuPoint.file);
+                                } else {
+                                    onFileClick({ preventDefault: () => { }, stopPropagation: () => { } } as React.MouseEvent, menuPoint.file, sortedFiles);
+                                }
+                            } else {
+                                handlePreviewRequest(menuPoint.file);
+                            }
+                            setMenuOpen(false);
+                        }}
+                        onShare={onShare ? () => {
+                            onShare(menuPoint.file);
+                            setMenuOpen(false);
+                        } : undefined}
+                        onRename={onRename ? () => {
+                            onRename(menuPoint.file);
+                            setMenuOpen(false);
+                        } : undefined}
+                        onMove={onFileMove ? () => {
+                            onFileMove(menuPoint.file);
+                            setMenuOpen(false);
+                        } : undefined}
+                        folders={folders}
+                        activeFolderId={activeFolderId}
+                        onToggleFavorite={onToggleFavorite ? () => {
+                            onToggleFavorite(menuPoint.file);
+                            setMenuOpen(false);
+                        } : undefined}
+                        onTogglePinned={onTogglePinned ? () => {
+                            onTogglePinned(menuPoint.file);
+                            setMenuOpen(false);
+                        } : undefined}
+                    />
+                </LazyFeatureBoundary>
             )}
         </div>
     )

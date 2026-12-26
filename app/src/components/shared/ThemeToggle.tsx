@@ -10,7 +10,7 @@ export function ThemeToggle() {
     return (
         <button
             onClick={toggleTheme}
-            className="quiet-control flex h-11 w-11 items-center justify-center text-app-text-secondary hover:text-app-accent"
+            className="quiet-control flex h-11 w-11 items-center justify-center text-app-text-secondary hover:text-app-accent-text"
             title={label}
             aria-label={label}
         >

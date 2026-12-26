@@ -50,3 +50,81 @@ test('Folder Sync settings offer fast scanning and adopting files that are alrea
   await page.getByRole('button', { name: 'Edit' }).click();
   await expect(adopt).toBeChecked();
 });
+
+test('SyncPlanPreview supports pagination, category filter chips, empty-filter state, and resets on new preview', async ({ page }) => {
+  await desktopFixture(page, {
+    syncPairs: [{
+      id: 1, localPath: '/synthetic/Library', channelId: 9, folderKey: '9', label: 'Photos',
+      syncDirection: 'bidirectional', isActive: true, createdAt: 1_790_000_000, accountOwner: '101',
+      preferences: { ignorePatterns: [], propagateDeletions: false, pauseOnConflicts: true, adoptMatchingFiles: false },
+    }],
+  });
+  await page.addInitScript(() => {
+    const tauri = (window as any).__TAURI_INTERNALS__;
+    const origInvoke = tauri.invoke.bind(tauri);
+    tauri.invoke = async (command: string, args?: any) => {
+      if (command === 'cmd_preview_sync_pair') {
+        return {
+          request: args.request,
+          generatedAt: 1_790_000_000,
+          reviewToken: 'fixture-review-token',
+          accountOwner: args.ownerId,
+          localFiles: 44,
+          remoteFiles: 44,
+          counts: { uploads: 1, downloads: 1, deleteLocal: 1, deleteRemote: 0, conflicts: 1, skipped: 40 },
+          operations: [
+            { action: 'conflict', relativePath: 'conflict-note.txt', detail: 'Modified in both' },
+            { action: 'delete_local', relativePath: 'removed-remote.txt', detail: 'Deleted on Telegram' },
+            { action: 'upload', relativePath: 'new-local.txt', detail: 'Will upload' },
+            { action: 'download', relativePath: 'new-remote.txt', detail: 'Will download' },
+            ...Array.from({ length: 40 }, (_, index) => ({
+              action: 'skip',
+              relativePath: `unchanged-${index + 1}.txt`,
+              detail: 'Already matches Telegram copy',
+            })),
+          ],
+          pauseReasons: [],
+          warnings: [],
+        };
+      }
+      return origInvoke(command, args);
+    };
+  });
+
+  await page.goto('/');
+  await openSettings(page);
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await dialog.getByRole('button', { name: 'Folder Sync', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Review and edit', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Preview changes', exact: true }).click();
+
+  const previewSection = dialog.locator('section[aria-labelledby="sync-preview-title"]');
+  await expect(previewSection.getByText('Page 1 of 2', { exact: true })).toBeVisible();
+  await expect(previewSection.getByText('conflict-note.txt', { exact: true })).toBeVisible();
+  await expect(previewSection.getByText('unchanged-40.txt', { exact: true })).toHaveCount(0);
+
+  const nextBtn = previewSection.getByRole('button', { name: 'Next page', exact: true });
+  const prevBtn = previewSection.getByRole('button', { name: 'Previous page', exact: true });
+  await expect(prevBtn).toBeDisabled();
+  await nextBtn.click();
+  await expect(previewSection.getByText('Page 2 of 2', { exact: true })).toBeVisible();
+  await expect(previewSection.getByText('unchanged-40.txt', { exact: true })).toBeVisible();
+  await expect(nextBtn).toBeDisabled();
+  await expect(prevBtn).toBeEnabled();
+
+  const conflictsChip = previewSection.getByRole('button', { name: 'Conflicts (1)', exact: true });
+  await conflictsChip.click();
+  await expect(conflictsChip).toHaveAttribute('aria-pressed', 'true');
+  await expect(previewSection.getByText('conflict-note.txt', { exact: true })).toBeVisible();
+  await expect(previewSection.getByText('unchanged-40.txt', { exact: true })).toHaveCount(0);
+  await expect(previewSection.getByText(/Page \d+ of \d+/)).toHaveCount(0);
+
+  const emptyChip = previewSection.getByRole('button', { name: 'Telegram deletions (0)', exact: true });
+  await emptyChip.click();
+  await expect(emptyChip).toHaveAttribute('aria-pressed', 'true');
+  await expect(previewSection.getByText('No files match this view.', { exact: true })).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Preview changes', exact: true }).click();
+  await expect(previewSection.getByRole('button', { name: 'All changes (44)', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(previewSection.getByText('Page 1 of 2', { exact: true })).toBeVisible();
+});

@@ -1,8 +1,11 @@
 import { useTranslation } from 'react-i18next';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Lock, Unlock, ShieldAlert, ShieldX, AlertTriangle, Loader2 } from 'lucide-react';
 import type { EncryptionState } from '../../types';
-import { EncryptionTransparencyDialog } from './EncryptionTransparencyDialog';
+
+const EncryptionTransparencyDialog = lazy(() =>
+    import('./EncryptionTransparencyDialog').then((m) => ({ default: m.EncryptionTransparencyDialog })),
+);
 
 interface EncryptionBadgeProps {
     state: EncryptionState;
@@ -50,7 +53,11 @@ export function EncryptionBadge({ state, className = '', showLabel = false }: En
                 </span>
             )}
         </button>
-        {showExplanation && <EncryptionTransparencyDialog state={state} onClose={() => setShowExplanation(false)} />}
+        {showExplanation && (
+            <Suspense fallback={null}>
+                <EncryptionTransparencyDialog state={state} onClose={() => setShowExplanation(false)} />
+            </Suspense>
+        )}
         </>
     );
 }

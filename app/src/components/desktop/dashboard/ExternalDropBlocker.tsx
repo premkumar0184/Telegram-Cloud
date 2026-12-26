@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { useModalFocus } from '../../../hooks/useModalFocus';
-import { Upload } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { useTranslation } from 'react-i18next';
 
 import type { DropUploadResult } from '../../../types';
 import { DragDropOverlay } from './DragDropOverlay';
+
+const LazyExternalDropFallbackDialog = lazy(() => import('./ExternalDropFallbackDialog'));
 
 interface ExternalDropBlockerProps {
     currentFolderName: string;
@@ -26,12 +25,9 @@ export function ExternalDropBlocker({
     onFilesDropped,
     onUploadClick,
 }: ExternalDropBlockerProps) {
-    const { t } = useTranslation();
     const [isDragging, setIsDragging] = useState(false);
     const [detectedCount, setDetectedCount] = useState(0);
     const [showFallback, setShowFallback] = useState(false);
-    const fallbackRef = useRef<HTMLDivElement>(null);
-    useModalFocus(fallbackRef, () => setShowFallback(false), showFallback && enabled);
     const onFilesDroppedRef = useRef(onFilesDropped);
     const lastDropRef = useRef<{ signature: string; timestamp: number } | null>(null);
 
@@ -142,60 +138,21 @@ export function ExternalDropBlocker({
 
     return (
         <>
-            <>
-                {isDragging && (
-                    <DragDropOverlay
-                        currentFolderName={currentFolderName}
-                        fileCount={detectedCount}
-                    />
-                )}
-            </>
+            {isDragging && (
+                <DragDropOverlay
+                    currentFolderName={currentFolderName}
+                    fileCount={detectedCount}
+                />
+            )}
 
-            <>
-                {enabled && showFallback && (
-                    <div
-                        className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-                        onClick={() => setShowFallback(false)}
-                    >
-                        <div
-                            ref={fallbackRef} role="dialog" aria-modal="true" aria-labelledby="drop-fallback-title" tabIndex={-1} data-ui-motion
-                            className="ui-enter glass max-w-md rounded-2xl border border-telegram-border bg-telegram-surface p-8 shadow-2xl"
-                            onClick={event => event.stopPropagation()}
-                        >
-                            <div className="flex flex-col items-center gap-4 text-center">
-                                <div className="flex h-16 w-16 items-center justify-center rounded-full bg-telegram-primary/20">
-                                    <Upload className="h-8 w-8 text-telegram-primary" />
-                                </div>
-                                <div>
-                                    <h3 id="drop-fallback-title" className="mb-2 text-lg font-semibold text-telegram-text">
-                                        {t('files.drop_not_available')}
-                                    </h3>
-                                    <p className="text-sm text-telegram-subtext">
-                                        {t('files.drop_browser_help')}
-                                    </p>
-                                </div>
-                                <div className="flex gap-3">
-                                    <button
-                                        onClick={() => setShowFallback(false)}
-                                        className="quiet-control px-4 py-2 text-sm text-telegram-text"
-                                    >
-                                        {t('common.cancel')}
-                                    </button>
-                                    <button
-                                        onClick={() => {
-                                            setShowFallback(false);
-                                            onUploadClick?.();
-                                        }}
-                                        className="rounded-lg bg-telegram-primary px-6 py-2 text-sm font-medium text-app-accent-contrast hover:bg-telegram-primary/90"
-                                    >
-                                        {t('files.open_upload_dialog')}
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-            </>
+            {enabled && showFallback && (
+                <Suspense fallback={null}>
+                    <LazyExternalDropFallbackDialog
+                        onClose={() => setShowFallback(false)}
+                        onUploadClick={onUploadClick}
+                    />
+                </Suspense>
+            )}
         </>
     );
 }

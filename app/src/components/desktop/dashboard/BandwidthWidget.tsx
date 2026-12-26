@@ -10,22 +10,29 @@ export function BandwidthWidget({ bandwidth }: BandwidthWidgetProps) {
 
     const totalBytes = bandwidth.up_bytes + bandwidth.down_bytes;
     const limit = bandwidth.limit_bytes || 250 * 1024 * 1024 * 1024;
-    const percent = Math.min((totalBytes / limit) * 100, 100);
+    const percent = Math.max(0, Math.min((totalBytes / limit) * 100, 100));
 
     return (
-        <div className="mt-1.5 space-y-1 text-metadata text-app-text-secondary">
-            <div className="flex justify-between">
-                <span>Used this week:</span>
+        <div className="mt-1.5 space-y-1.5 text-metadata text-app-text-secondary">
+            <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium">Used this week:</span>
             </div>
-            <div className="h-1 w-full overflow-hidden rounded-full bg-app-border">
+            <div
+                className="h-1.5 w-full overflow-hidden rounded-full bg-app-border"
+                role="progressbar"
+                aria-label="Used this week"
+                aria-valuenow={Math.round(percent)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+            >
                 <div
-                    className="h-full rounded-full bg-app-accent transition-[width] duration-500"
+                    className="h-full rounded-full bg-app-accent transition-[width] duration-[var(--motion-slow)] ease-[var(--ease-standard)]"
                     style={{ width: `${percent}%` }}
-                ></div>
+                />
             </div>
-            <div className="flex justify-between text-badge text-app-text-tertiary">
-                <span>{formatBytes(totalBytes)}</span>
-                <span>{formatBytes(limit)}</span>
+            <div className="flex items-center justify-between gap-2 text-badge tabular-nums text-app-text-tertiary">
+                <span className="truncate">{formatBytes(totalBytes)}</span>
+                <span className="shrink-0">{formatBytes(limit)}</span>
             </div>
         </div>
     );

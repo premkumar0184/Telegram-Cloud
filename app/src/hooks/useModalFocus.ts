@@ -20,8 +20,37 @@ const pendingReturns: ModalEntry[] = [];
 const topModal = () => modalStack[modalStack.length - 1];
 const available = (element: HTMLElement) => element.isConnected
     && element.getClientRects().length > 0
-    && !element.closest('[inert], [hidden], [aria-hidden="true"]');
+    && !element.closest('[inert], [hidden], [aria-hidden="true"], [data-base-ui-inert]');
 const controls = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(available);
+const MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
+const layerZIndex = (element: HTMLElement): number => {
+    let current: HTMLElement | null = element;
+    while (current && current !== document.body && current !== document.documentElement) {
+        const z = getComputedStyle(current).zIndex;
+        if (z !== 'auto') {
+            const parsed = Number.parseInt(z, 10);
+            if (!Number.isNaN(parsed)) return parsed;
+        }
+        current = current.parentElement;
+    }
+    return 0;
+};
+const hasExternalModalAbove = (container: HTMLElement) => {
+    const ownZ = layerZIndex(container);
+    return Array.from(document.querySelectorAll<HTMLElement>(MODAL_SELECTOR)).some((element) => {
+        if (element === container || container.contains(element) || element.contains(container)) return false;
+        if (!element.isConnected || element.getClientRects().length === 0 || element.closest('[hidden], [inert], [data-closed]')) return false;
+        if (modalStack.some((item) => item.container === element || item.container.contains(element))) return false;
+        return layerZIndex(element) >= ownZ;
+    });
+};
+
+export function isTopModal(container: HTMLElement | null): boolean {
+    if (!container || topModal()?.container !== container || !available(container)) return false;
+    const active = document.activeElement;
+    return !(active instanceof HTMLElement && !container.contains(active) && active.closest(MODAL_SELECTOR))
+        && !hasExternalModalAbove(container);
+}
 
 /**
  * Gives desktop dialogs predictable keyboard behaviour: initial focus,
@@ -37,6 +66,8 @@ export function useModalFocus(
     onCloseRef.current = onClose;
     const suspendedRef = useRef(suspended);
     suspendedRef.current = suspended;
+    const enabledRef = useRef(enabled);
+    enabledRef.current = enabled;
     // A parent dialog may temporarily pause while a child owns focus. Keep
     // its original trigger across that handoff, rather than capturing body.
     const session = useRef<ModalEntry | null>(null);
@@ -60,7 +91,7 @@ export function useModalFocus(
         if (!suspendedRef.current) (preferred && available(preferred) ? preferred : focusable[0] ?? container).focus({ preventScroll: true });
 
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (topModal() !== entry || suspendedRef.current) return;
+            if (topModal() !== entry || suspendedRef.current || !isTopModal(container)) return;
             if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopImmediatePropagation();
@@ -109,7 +140,7 @@ export function useModalFocus(
                 const top = topModal();
                 if (top && (!target || !top.container.contains(target))) return;
                 if (target && available(target)) target.focus({ preventScroll: true });
-                if (!container.isConnected || !top) session.current = null;
+                if (!enabledRef.current || !container.isConnected || !top) session.current = null;
             });
         };
     }, [containerRef, enabled]);

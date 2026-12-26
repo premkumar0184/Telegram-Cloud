@@ -6,13 +6,18 @@ test('light-theme transfer status labels remain readable', async ({ page }) => {
   await desktopFixture(page, { transfers: [
     { id: 'badge-success', direction: 'upload', kind: 'local_upload', status: 'completed', filename: 'uploaded.zip', progress: 100 },
     { id: 'badge-failure', direction: 'upload', kind: 'local_upload', status: 'failed', filename: 'retry.zip', error: 'Connection interrupted' },
+    { id: 'badge-verifying', direction: 'download', kind: 'download', status: 'verifying', filename: 'verify.zip' },
+    { id: 'badge-warning', direction: 'download', kind: 'download', status: 'waiting_for_network', filename: 'wait.zip' },
+    { id: 'badge-paused', direction: 'upload', kind: 'local_upload', status: 'paused', filename: 'paused.zip' },
+    { id: 'badge-cancelled', direction: 'upload', kind: 'local_upload', status: 'cancelled', filename: 'cancelled.zip' },
+    { id: 'badge-skipped', direction: 'download', kind: 'download', status: 'completed', filename: 'skipped.zip', progress: 100, downloadOutcome: 'skipped' },
   ] });
   await page.goto('/'); await openSettings(page);
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
   await settings.getByRole('button', { name: 'Themes', exact: true }).click();
   await settings.getByRole('button', { name: 'Light Mode', exact: true }).click();
   await settings.getByRole('button', { name: 'Done', exact: true }).click();
-  for (const id of ['badge-success', 'badge-failure']) {
+  for (const id of ['badge-success', 'badge-failure', 'badge-verifying', 'badge-warning', 'badge-paused', 'badge-cancelled', 'badge-skipped']) {
     const badge = page.getByTestId(`transfer-row-${id}`).locator('span.rounded-full').first();
     await expect(badge).toBeVisible();
     const contrast = await badge.evaluate(element => {
@@ -109,6 +114,7 @@ test('drag feedback disappears immediately on leave', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Drop to upload to Photos', exact: true })).toBeVisible();
   const removed = await page.evaluate(async () => {
     (window as any).__desktopTest.emit('tauri://drag-leave', {});
+    await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
     return !Array.from(document.querySelectorAll('h3')).some(element => element.textContent === 'Drop to upload to Photos');
   });

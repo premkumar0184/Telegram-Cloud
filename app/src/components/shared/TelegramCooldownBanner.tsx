@@ -19,6 +19,7 @@ export function TelegramCooldownBanner() {
         let dispose: (() => void) | undefined;
         let cancelled = false;
         void listen<CooldownPayload>('telegram-cooldown', ({ payload }) => {
+            if (cancelled) return;
             setCooldown(payload.active ? payload : null);
             setNow(Date.now());
         }).then((fn) => {
@@ -46,9 +47,11 @@ export function TelegramCooldownBanner() {
     if (!cooldown) return null;
 
     return (
-        <div className="fixed left-1/2 top-3 z-[240] flex -translate-x-1/2 items-center gap-2 rounded-full border border-app-warning/25 bg-app-surface-raised px-4 py-2 text-sm text-app-text shadow-xl" role="status" aria-live="polite">
-            <Clock3 className="h-4 w-4 text-app-warning" />
-            <span>Telegram is cooling down. {cooldown.operation} resumes automatically in <strong className="tabular-nums">{remaining}s</strong>.</span>
+        <div className="fixed left-1/2 top-3 z-[240] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-full border border-app-warning/35 bg-app-surface-raised px-3.5 py-2 text-ui text-app-text shadow-[var(--shadow-floating)]" role="status" aria-live="polite">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-app-warning-soft text-app-warning" aria-hidden="true">
+                <Clock3 className="h-3.5 w-3.5" />
+            </span>
+            <span className="min-w-0">Telegram is cooling down. {cooldown.operation} resumes automatically in <strong className="tabular-nums text-app-text">{remaining}s</strong>.</span>
         </div>
     );
 }

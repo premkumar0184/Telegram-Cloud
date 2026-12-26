@@ -6,7 +6,7 @@ interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
 }
 
 const badgeTones = {
-  neutral: 'border-app-border bg-app-hover text-app-text-secondary',
+  neutral: 'border-app-border bg-app-hover text-app-text',
   accent: 'border-app-accent/20 bg-app-selected text-app-text',
   success: 'border-app-success/20 bg-app-success/10 text-app-text',
   warning: 'border-app-warning/20 bg-app-warning/10 text-app-text',

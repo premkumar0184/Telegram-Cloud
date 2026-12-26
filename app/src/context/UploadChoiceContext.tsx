@@ -1,5 +1,5 @@
 import { Component, createContext, lazy, type ReactNode, Suspense, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { useModalFocus } from '../hooks/useModalFocus';
+import { Button } from '../components/ui/Button';
 import { useSettings } from './SettingsContext';
 import { useEncryption } from '../hooks/useEncryption';
 import type { UploadProtectionIntent } from '../types';
@@ -22,7 +22,7 @@ interface UploadChoiceContextValue {
     chooseUploadProtection: (count: number, scope: UploadScope) => Promise<UploadProtectionSelection | null>;
 }
 const UploadChoiceContext = createContext<UploadChoiceContextValue | null>(null);
-const Dialog = lazy(() => import('../components/shared/UploadProtectionDialog'));
+const LazyUploadProtectionDialog = lazy(() => import('../components/shared/UploadProtectionDialog'));
 
 class UploadDialogBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
     state = { failed: false };
@@ -30,10 +30,13 @@ class UploadDialogBoundary extends Component<{ children: ReactNode; fallback: Re
     render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
-function PendingUploadDialog({ failed = false, retry }: { failed?: boolean; retry: () => void }) {
-    return <div>
-        <p id="upload-choice-title" role={failed ? 'alert' : 'status'} className="text-sm text-app-text">{i18n.t(failed ? 'upload_choice_copy.load_failed' : 'common.loading')}</p>
-        {failed && <button type="button" onClick={retry} className="quiet-control mt-4 min-h-11 px-4 text-sm text-app-accent">{i18n.t('upload_choice_copy.reload_app')}</button>}
+function PendingUploadDialog({ failed = false, retry, onCancel }: { failed?: boolean; retry: () => void; onCancel: () => void }) {
+    return <div className="fixed inset-0 z-[250] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm">
+        <div role="dialog" aria-modal="true" aria-labelledby="upload-choice-title" tabIndex={-1} className="quiet-raised ui-enter-pop max-h-[calc(100dvh-2rem)] w-[min(520px,calc(100vw-2rem))] overflow-y-auto p-5 outline-none">
+            <p id="upload-choice-title" role={failed ? 'alert' : 'status'} className="text-sm text-app-text">{i18n.t(failed ? 'upload_choice_copy.load_failed' : 'common.loading')}</p>
+            {failed && <Button variant="secondary" onClick={retry} className="mt-4 h-auto min-h-11 px-4">{i18n.t('upload_choice_copy.reload_app')}</Button>}
+            <div className="mt-4 flex justify-end"><Button variant="ghost" onClick={onCancel} className="h-auto min-h-11 px-4">{i18n.t('common.cancel')}</Button></div>
+        </div>
     </div>;
 }
 
@@ -45,7 +48,6 @@ export function UploadChoiceProvider({ children }: { children: ReactNode }) {
     const [request, setRequest] = useState<UploadRequest | null>(null);
     const requestRef = useRef(request);
     const nextId = useRef(0);
-    const panelRef = useRef<HTMLDivElement>(null);
     const finish = useCallback((selection: UploadProtectionSelection | null, expectedId?: number) => {
         if (expectedId !== undefined && requestRef.current?.id !== expectedId) return;
         const pending = requestRef.current;
@@ -53,7 +55,6 @@ export function UploadChoiceProvider({ children }: { children: ReactNode }) {
         requestRef.current = null;
         setRequest(null);
     }, []);
-    useModalFocus(panelRef, () => finish(null), !!request);
     useEffect(() => () => { requestRef.current?.resolve(null); requestRef.current = null; }, []);
     const prepare = useCallback((pending: UploadRequest) => {
         if (requestRef.current?.id !== pending.id) return;
@@ -109,25 +110,22 @@ export function UploadChoiceProvider({ children }: { children: ReactNode }) {
     };
     return <UploadChoiceContext.Provider value={{ chooseUploadProtection }}>
         {children}
-        {request && <div className="fixed inset-0 z-[250] flex items-center justify-center bg-app-overlay p-4 backdrop-blur-sm">
-            <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="upload-choice-title" tabIndex={-1} className="quiet-raised max-h-[calc(100dvh-2rem)] w-[min(520px,calc(100vw-2rem))] overflow-y-auto p-5">
-                <UploadDialogBoundary key={request.id} fallback={<PendingUploadDialog failed retry={() => retry(request.id)} />}>
-                    <Suspense fallback={<PendingUploadDialog retry={() => retry(request.id)} />}>
-                        {request.snapshot ? <Dialog
-                            count={request.count}
-                            protectionMode={request.snapshot.protection.mode}
-                            protectOnly={request.snapshot.preference === 'encrypted'}
-                            isCurrent={() => requestRef.current?.id === request.id && request.isCurrent() && !request.signal.aborted}
-                            onFinish={choice => finish(choice === null ? null : {
-                                ...request.snapshot!.protection,
-                                mode: choice === 'store' ? 'standard' : request.snapshot!.protection.mode,
-                            }, request.id)}
-                        /> : <PendingUploadDialog retry={() => retry(request.id)} />}
-                    </Suspense>
-                </UploadDialogBoundary>
-                <div className="mt-4 flex justify-end"><button type="button" onClick={() => finish(null, request.id)} className="quiet-control min-h-11 px-4 text-sm text-app-text-secondary">{i18n.t('common.cancel')}</button></div>
-            </div>
-        </div>}
+        {request && (
+            <UploadDialogBoundary key={request.id} fallback={<PendingUploadDialog failed retry={() => retry(request.id)} onCancel={() => finish(null, request.id)} />}>
+                <Suspense fallback={<PendingUploadDialog retry={() => retry(request.id)} onCancel={() => finish(null, request.id)} />}>
+                    {request.snapshot ? <LazyUploadProtectionDialog
+                        count={request.count}
+                        protectionMode={request.snapshot.protection.mode}
+                        protectOnly={request.snapshot.preference === 'encrypted'}
+                        isCurrent={() => requestRef.current?.id === request.id && request.isCurrent() && !request.signal.aborted}
+                        onFinish={choice => finish(choice === null ? null : {
+                            ...request.snapshot!.protection,
+                            mode: choice === 'store' ? 'standard' : request.snapshot!.protection.mode,
+                        }, request.id)}
+                    /> : <PendingUploadDialog retry={() => retry(request.id)} onCancel={() => finish(null, request.id)} />}
+                </Suspense>
+            </UploadDialogBoundary>
+        )}
 
     </UploadChoiceContext.Provider>;
 }

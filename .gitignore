@@ -49,6 +49,8 @@ local.properties
 
 # Internal development and handoff Markdown. Product, release, privacy, REST,
 # and WebDAV documentation remains tracked.
+/.agents/
+/graphify-out/
 /APPLICATION_AUDIT_REPORT.md
 /architecture-report-site/
 /DESIGN_HANDOFF.md

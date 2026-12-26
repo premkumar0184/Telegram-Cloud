@@ -1,6 +1,6 @@
 import { SettingsRow, SettingsToggle } from './SettingsControls';
 import i18n from '../../i18n';
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Shield, Lock, Key, Clock, Download, Upload, Eye, EyeOff, FileDown, FileUp, AlertTriangle, RefreshCw, Copy, HelpCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -11,6 +11,7 @@ import { requireAndroidReauthentication } from '../../services/androidReauthenti
 import { recoveryError } from '../../services/userFacingError';
 import { useConfirm } from '../../context/ConfirmContext';
 import type { UploadProtectionPreference } from '../../types/settings';
+import { Badge, Button, IconButton, Input, Surface } from '../ui';
 
 function RecoveryDrillPanel({ encryption, onComplete }: { encryption: ReturnType<typeof useEncryption>; onComplete: () => void }) {
     const { t } = useTranslation();
@@ -21,17 +22,27 @@ function RecoveryDrillPanel({ encryption, onComplete }: { encryption: ReturnType
     const [verifyBundle, setVerifyBundle] = useState('');
     const [verifyPassphrase, setVerifyPassphrase] = useState('');
     const [busy, setBusy] = useState(false);
+    const mountedRef = useRef(true);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
 
     const createBundle = async () => {
         if (recoveryPassphrase.length < 8) return;
         setBusy(true);
         try {
             await requireAndroidReauthentication(t('protection_labels.auth_export'));
-            setBundle(await encryption.exportRecovery(recoveryPassphrase));
+            const nextBundle = await encryption.exportRecovery(recoveryPassphrase);
+            if (!mountedRef.current) return;
+            setBundle(nextBundle);
         } catch (error) {
-            toast.error(t('recovery_copy.export_failed', { error: recoveryError(error, t) }));
+            if (mountedRef.current) toast.error(t('recovery_copy.export_failed', { error: recoveryError(error, t) }));
         } finally {
-            setBusy(false);
+            if (mountedRef.current) setBusy(false);
         }
     };
 
@@ -43,6 +54,7 @@ function RecoveryDrillPanel({ encryption, onComplete }: { encryption: ReturnType
             // Verification only: the vault file, its passphrase and its keys
             // are left exactly as they are.
             const result = await encryption.verifyRecovery(verifyBundle.trim(), verifyPassphrase);
+            if (!mountedRef.current) return;
             if (!result.complete) {
                 toast.error(t('recovery_copy.bundle_mismatch'));
                 return;
@@ -50,35 +62,44 @@ function RecoveryDrillPanel({ encryption, onComplete }: { encryption: ReturnType
             onComplete();
             toast.success(t('recovery_copy.drill_passed'));
         } catch (error) {
-            toast.error(t('recovery_copy.test_failed', { error: recoveryError(error, t) }));
+            if (mountedRef.current) toast.error(t('recovery_copy.test_failed', { error: recoveryError(error, t) }));
         } finally {
-            setBusy(false);
+            if (mountedRef.current) setBusy(false);
+        }
+    };
+
+    const copyBundle = async () => {
+        try {
+            await navigator.clipboard.writeText(bundle);
+            if (mountedRef.current) toast.success(t('settings.bundle_copied'));
+        } catch {
+            if (mountedRef.current) toast.error(t('settings.copy_failed'));
         }
     };
 
     return (
-        <section className="rounded-lg border border-app-warning/25 bg-app-warning/5 p-4" aria-labelledby="recovery-drill-title">
+        <section className="quiet-surface border-app-warning/25 bg-app-warning/5 p-4" aria-labelledby="recovery-drill-title">
             <div className="flex items-start gap-3"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-app-warning" /><div><h4 id="recovery-drill-title" className="text-sm font-semibold text-app-text">{t('recovery_copy.drill_required')}</h4><p className="mt-1 text-xs leading-5 text-app-text-secondary">{t('recovery_copy.drill_description')}</p></div></div>
             {stage === 'export' ? (
                 <div className="mt-4 space-y-3">
-                    <input type="password" value={recoveryPassphrase} onChange={event => setRecoveryPassphrase(event.target.value)} placeholder={t('recovery_copy.new_passphrase')} aria-label={t('recovery_copy.passphrase_label')} className="quiet-control w-full border border-app-border bg-app-surface-sunken px-3 py-2 text-sm text-app-text" />
+                    <Input type="password" value={recoveryPassphrase} onChange={event => setRecoveryPassphrase(event.target.value)} placeholder={t('recovery_copy.new_passphrase')} aria-label={t('recovery_copy.passphrase_label')} className="h-auto px-3 py-2 text-sm" />
                     {!bundle ? (
-                        <button type="button" onClick={createBundle} disabled={busy || recoveryPassphrase.length < 8} className="quiet-control w-full bg-app-accent px-4 py-2 text-sm font-semibold text-app-accent-contrast disabled:opacity-50">{busy ? t('recovery_copy.creating') : t('recovery_copy.create_bundle')}</button>
+                        <Button type="button" variant="primary" onClick={createBundle} disabled={busy || recoveryPassphrase.length < 8} className="h-auto w-full py-2 text-sm font-semibold">{busy ? t('recovery_copy.creating') : t('recovery_copy.create_bundle')}</Button>
                     ) : (
                         <>
-                            <textarea readOnly value={bundle} rows={4} aria-label={t('recovery_copy.generated_bundle')} className="w-full resize-none rounded-lg border border-app-border bg-app-surface-sunken p-3 font-mono text-xs text-app-text" />
-                            <button type="button" onClick={() => void navigator.clipboard.writeText(bundle)} className="quiet-control flex w-full items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-app-text"><Copy className="h-3.5 w-3.5" />{t('settings.copy_bundle')}</button>
-                            <label className="flex items-start gap-2 text-xs leading-5 text-app-text-secondary"><input type="checkbox" checked={saved} onChange={event => setSaved(event.target.checked)} className="mt-1" />{t('recovery_copy.saved_label')}</label>
-                            <button type="button" disabled={!saved} onClick={() => { setStage('verify'); setVerifyBundle(''); setVerifyPassphrase(''); }} className="quiet-control w-full bg-app-accent px-4 py-2 text-sm font-semibold text-app-accent-contrast disabled:opacity-50">{t('recovery_copy.continue_restore')}</button>
+                            <textarea readOnly value={bundle} rows={4} aria-label={t('recovery_copy.generated_bundle')} className="w-full resize-none rounded-control border border-app-border bg-app-surface-sunken/45 p-3 font-mono text-xs text-app-text outline-none focus:border-app-accent/60" />
+                            <Button type="button" variant="secondary" leadingIcon={<Copy className="h-3.5 w-3.5" />} onClick={() => void copyBundle()} className="h-auto w-full py-2 text-xs font-medium">{t('settings.copy_bundle')}</Button>
+                            <label className="flex items-start gap-2 text-xs leading-5 text-app-text-secondary"><input type="checkbox" checked={saved} onChange={event => setSaved(event.target.checked)} className="mt-1 accent-app-accent" />{t('recovery_copy.saved_label')}</label>
+                            <Button type="button" variant="primary" disabled={!saved} onClick={() => { setStage('verify'); setVerifyBundle(''); setVerifyPassphrase(''); }} className="h-auto w-full py-2 text-sm font-semibold">{t('recovery_copy.continue_restore')}</Button>
                         </>
                     )}
                 </div>
             ) : (
                 <div className="mt-4 space-y-3">
                     <p className="text-xs leading-5 text-app-text-secondary">{t('recovery_copy.verify_description')}</p>
-                    <textarea value={verifyBundle} onChange={event => setVerifyBundle(event.target.value)} rows={4} placeholder={t('recovery_copy.paste_bundle')} aria-label={t('recovery_copy.verify_bundle_label')} className="w-full resize-none rounded-lg border border-app-border bg-app-surface-sunken p-3 font-mono text-xs text-app-text" />
-                    <input type="password" value={verifyPassphrase} onChange={event => setVerifyPassphrase(event.target.value)} placeholder={t('recovery_copy.passphrase_placeholder')} aria-label={t('recovery_copy.verification_passphrase')} className="quiet-control w-full border border-app-border bg-app-surface-sunken px-3 py-2 text-sm text-app-text" />
-                    <button type="button" onClick={verifyRecovery} disabled={busy || !verifyBundle.trim() || !verifyPassphrase} className="quiet-control w-full bg-app-accent px-4 py-2 text-sm font-semibold text-app-accent-contrast disabled:opacity-50">{busy ? t('recovery_copy.testing') : t('recovery_copy.verify_finish')}</button>
+                    <textarea value={verifyBundle} onChange={event => setVerifyBundle(event.target.value)} rows={4} placeholder={t('recovery_copy.paste_bundle')} aria-label={t('recovery_copy.verify_bundle_label')} className="w-full resize-none rounded-control border border-app-border bg-app-surface-sunken/45 p-3 font-mono text-xs text-app-text placeholder:text-app-text-tertiary outline-none focus:border-app-accent/60" />
+                    <Input type="password" value={verifyPassphrase} onChange={event => setVerifyPassphrase(event.target.value)} placeholder={t('recovery_copy.passphrase_placeholder')} aria-label={t('recovery_copy.verification_passphrase')} className="h-auto px-3 py-2 text-sm" />
+                    <Button type="button" variant="primary" onClick={verifyRecovery} disabled={busy || !verifyBundle.trim() || !verifyPassphrase} className="h-auto w-full py-2 text-sm font-semibold">{busy ? t('recovery_copy.testing') : t('recovery_copy.verify_finish')}</Button>
                 </div>
             )}
         </section>
@@ -91,6 +112,14 @@ function ExportRecoverySection({ encryption }: { encryption: ReturnType<typeof u
     const [exportPassphrase, setExportPassphrase] = useState('');
     const [exportedBundle, setExportedBundle] = useState<string | null>(null);
     const [exporting, setExporting] = useState(false);
+    const mountedRef = useRef(true);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
 
     const handleExport = async () => {
         if (!exportPassphrase) return;
@@ -98,67 +127,74 @@ function ExportRecoverySection({ encryption }: { encryption: ReturnType<typeof u
         try {
             await requireAndroidReauthentication(t('protection_labels.auth_export'));
             const bundle = await encryption.exportRecovery(exportPassphrase);
+            if (!mountedRef.current) return;
             setExportedBundle(bundle);
             toast.success(t('settings.export_success'));
         } catch (e) {
-            toast.error(t('settings.export_failed', { error: recoveryError(e, t) }));
+            if (mountedRef.current) toast.error(t('settings.export_failed', { error: recoveryError(e, t) }));
         } finally {
-            setExporting(false);
+            if (mountedRef.current) setExporting(false);
         }
     };
 
     return (
         <div className="space-y-2">
-            <button
+            <Button
+                type="button"
+                variant="secondary"
+                leadingIcon={<FileUp className="h-4 w-4" />}
                 onClick={() => setShowExport(!showExport)}
-                className="w-full py-2 rounded-lg text-sm font-medium bg-telegram-bg text-telegram-text hover:bg-telegram-hover/50 transition border border-telegram-border/30"
+                className="h-auto w-full py-2 text-sm font-medium"
             >
-                <FileUp className="w-4 h-4 inline mr-1.5" />
                 {t('settings.export_recovery_bundle')}
-            </button>
+            </Button>
             {showExport && (
-                <div className="p-3 bg-telegram-bg rounded-lg space-y-2 border border-telegram-border/30">
-                    <p className="text-xs text-telegram-subtext">
+                <Surface className="space-y-2 border-app-border p-3">
+                    <p className="text-xs text-app-text-secondary">
                         {t('settings.export_recovery_desc')}
                     </p>
-                    <input
+                    <Input
                         type="password"
                         placeholder={t('settings.recovery_passphrase')}
                         value={exportPassphrase}
                         onChange={e => setExportPassphrase(e.target.value)}
-                        className="w-full bg-telegram-bg border border-telegram-border rounded-md px-3 py-1.5 text-xs text-telegram-text focus:outline-none focus:border-telegram-primary/50 transition"
+                        className="h-auto px-3 py-1.5 text-xs"
                     />
-                    <button
+                    <Button
+                        type="button"
+                        variant="secondary"
                         onClick={handleExport}
                         disabled={exporting || !exportPassphrase}
-                        className="w-full py-1.5 rounded-md text-xs font-medium bg-telegram-primary/10 text-telegram-primary hover:bg-telegram-primary/20 transition disabled:opacity-50"
+                        className="h-auto w-full border-app-accent/30 py-1.5 text-xs font-medium"
                     >
                         {exporting ? t('settings.exporting') : t('settings.export')}
-                    </button>
+                    </Button>
                     {exportedBundle && (
-                        <div className="p-3 bg-amber-500/5 border border-amber-500/10 rounded-lg space-y-2">
-                            <p className="text-[10px] text-app-text uppercase tracking-wider font-semibold">
+                        <Surface className="space-y-2 border-app-warning/20 bg-app-warning/5 p-3">
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-app-text">
                                 {t('settings.bundle_exported')}
                             </p>
                             <p className="text-[10px] text-app-text">
                                 {t('settings.bundle_warning')}
                             </p>
-                            <button
+                            <Button
+                                type="button"
+                                variant="secondary"
                                 onClick={async () => {
                                     try {
                                         await navigator.clipboard.writeText(exportedBundle);
-                                        toast.success(t('settings.bundle_copied'));
+                                        if (mountedRef.current) toast.success(t('settings.bundle_copied'));
                                     } catch {
-                                        toast.error(t('settings.copy_failed'));
+                                        if (mountedRef.current) toast.error(t('settings.copy_failed'));
                                     }
                                 }}
-                                className="w-full py-1.5 rounded-md text-xs font-medium bg-telegram-hover/50 text-telegram-text hover:bg-telegram-selected transition"
+                                className="h-auto w-full py-1.5 text-xs font-medium"
                             >
                                 {t('settings.copy_bundle')}
-                            </button>
-                        </div>
+                            </Button>
+                        </Surface>
                     )}
-                </div>
+                </Surface>
             )}
         </div>
     );
@@ -173,6 +209,13 @@ function ImportRecoverySection({ encryption, vaultUnlocked }: { encryption: Retu
     const [vaultPassphrase, setVaultPassphrase] = useState('');
     const [confirmVaultPassphrase, setConfirmVaultPassphrase] = useState('');
     const [importing, setImporting] = useState(false);
+    const mountedRef = useRef(true);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
     // An unlocked vault keeps its passphrase. Otherwise the restored vault
     // needs one chosen here; the bundle passphrase is never reused silently.
     const needsVaultPassphrase = !vaultUnlocked;
@@ -195,14 +238,16 @@ function ImportRecoverySection({ encryption, vaultUnlocked }: { encryption: Retu
             confirmText: t('settings.import'),
             variant: 'danger',
         });
-        if (!accepted) return;
+        if (!accepted || !mountedRef.current) return;
         setImporting(true);
         try {
             await requireAndroidReauthentication(t('protection_labels.auth_import'));
+            if (!mountedRef.current) return;
             const options = { vaultPassphrase: needsVaultPassphrase ? vaultPassphrase : undefined };
             try {
                 await encryption.importRecovery(importBundle.trim(), importPassphrase, options);
             } catch (error) {
+                if (!mountedRef.current) return;
                 const message = String(error);
                 if (!message.includes('RECOVERY_BUNDLE_MISMATCH')) throw error;
                 // The bundle lacks keys this vault uses. Replacing them is a
@@ -213,9 +258,10 @@ function ImportRecoverySection({ encryption, vaultUnlocked }: { encryption: Retu
                     confirmText: t('settings.import'),
                     variant: 'danger',
                 });
-                if (!replace) return;
+                if (!replace || !mountedRef.current) return;
                 await encryption.importRecovery(importBundle.trim(), importPassphrase, { ...options, allowKeyReplacement: true });
             }
+            if (!mountedRef.current) return;
             toast.success(t('settings.import_success'));
             setShowImport(false);
             setImportBundle('');
@@ -223,25 +269,26 @@ function ImportRecoverySection({ encryption, vaultUnlocked }: { encryption: Retu
             setVaultPassphrase('');
             setConfirmVaultPassphrase('');
         } catch (e) {
-            toast.error(t('settings.import_failed', { error: recoveryError(e, t) }));
+            if (mountedRef.current) toast.error(t('settings.import_failed', { error: recoveryError(e, t) }));
         } finally {
-            setImporting(false);
+            if (mountedRef.current) setImporting(false);
         }
     };
 
-    const field = "w-full bg-telegram-bg border border-telegram-border rounded-md px-3 py-1.5 text-xs text-telegram-text focus:outline-none";
     return (
         <div className="space-y-2">
-            <button
+            <Button
+                type="button"
+                variant="secondary"
+                leadingIcon={<FileDown className="h-4 w-4" />}
                 onClick={() => setShowImport(!showImport)}
-                className="w-full py-2 rounded-lg text-sm font-medium bg-telegram-bg text-telegram-text hover:bg-telegram-hover/50 transition border border-telegram-border/30"
+                className="h-auto w-full py-2 text-sm font-medium"
             >
-                <FileDown className="w-4 h-4 inline mr-1.5" />
                 {t('settings.import_recovery_bundle')}
-            </button>
+            </Button>
             {showImport && (
-                <div className="p-3 bg-telegram-bg rounded-lg space-y-2 border border-telegram-border/30">
-                    <p className="text-xs text-telegram-subtext">
+                <Surface className="space-y-2 border-app-border p-3">
+                    <p className="text-xs text-app-text-secondary">
                         {t('settings.import_recovery_desc')}
                     </p>
                     <textarea
@@ -250,50 +297,52 @@ function ImportRecoverySection({ encryption, vaultUnlocked }: { encryption: Retu
                         value={importBundle}
                         onChange={e => setImportBundle(e.target.value)}
                         rows={3}
-                        className={`${field} font-mono resize-none`}
+                        className="w-full resize-none rounded-control border border-app-border bg-app-surface-sunken/45 px-3 py-1.5 font-mono text-xs text-app-text placeholder:text-app-text-tertiary outline-none focus:border-app-accent/60"
                     />
-                    <input
+                    <Input
                         type="password"
                         placeholder={t('settings.recovery_passphrase')}
                         aria-label={t('settings.recovery_passphrase')}
                         value={importPassphrase}
                         onChange={e => setImportPassphrase(e.target.value)}
-                        className={field}
+                        className="h-auto px-3 py-1.5 text-xs"
                     />
                     {needsVaultPassphrase && (
                         <>
-                            <input
+                            <Input
                                 type="password"
                                 placeholder={t('settings.new_vault_passphrase')}
                                 aria-label={t('settings.new_vault_passphrase')}
                                 value={vaultPassphrase}
                                 onChange={e => setVaultPassphrase(e.target.value)}
-                                className={field}
+                                className="h-auto px-3 py-1.5 text-xs"
                             />
-                            <input
+                            <Input
                                 type="password"
                                 placeholder={t('settings.confirm_passphrase')}
                                 aria-label={t('settings.confirm_passphrase')}
                                 value={confirmVaultPassphrase}
                                 onChange={e => setConfirmVaultPassphrase(e.target.value)}
-                                className={field}
+                                className="h-auto px-3 py-1.5 text-xs"
                             />
                         </>
                     )}
-                    <button
+                    <Button
+                        type="button"
+                        variant="secondary"
                         onClick={() => void handleImport()}
                         disabled={importing || !importBundle || !importPassphrase || (needsVaultPassphrase && !vaultPassphrase)}
-                        className="w-full py-1.5 rounded-md text-xs font-medium bg-telegram-primary/10 text-telegram-primary hover:bg-telegram-primary/20 transition disabled:opacity-50"
+                        className="h-auto w-full border-app-accent/30 py-1.5 text-xs font-medium"
                     >
                         {importing ? t('settings.importing') : t('settings.import')}
-                    </button>
-                </div>
+                    </Button>
+                </Surface>
             )}
         </div>
     );
 }
 
-export function EncryptionSettingsSection({ vaultOnly = false }: { vaultOnly?: boolean } = {}) {
+export function EncryptionSettingsSection({ vaultOnly = false, onTransparencyOpenChange }: { vaultOnly?: boolean; onTransparencyOpenChange?: (open: boolean) => void } = {}) {
     const { t } = useTranslation();
     const { settings, updateSetting, updateSettings } = useSettings();
     const encryption = useEncryption();
@@ -302,12 +351,26 @@ export function EncryptionSettingsSection({ vaultOnly = false }: { vaultOnly?: b
     const [showPassphrase, setShowPassphrase] = useState(false);
     const [creatingVault, setCreatingVault] = useState(false);
     const [unlocking, setUnlocking] = useState(false);
+    const [locking, setLocking] = useState(false);
     const [keyLossAcknowledged, setKeyLossAcknowledged] = useState(false);
     const [currentVaultPassphrase, setCurrentVaultPassphrase] = useState('');
     const [newVaultPassphrase, setNewVaultPassphrase] = useState('');
     const [confirmNewVaultPassphrase, setConfirmNewVaultPassphrase] = useState('');
     const [changingVaultPassphrase, setChangingVaultPassphrase] = useState(false);
     const [showTransparency, setShowTransparency] = useState(false);
+    const mountedRef = useRef(true);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
+    useLayoutEffect(() => {
+        onTransparencyOpenChange?.(showTransparency);
+        return () => onTransparencyOpenChange?.(false);
+    }, [showTransparency, onTransparencyOpenChange]);
 
     const vaultExists = encryption.vaultStatus?.exists ?? false;
     const vaultUnlocked = encryption.vaultStatus?.is_unlocked ?? false;
@@ -336,15 +399,16 @@ export function EncryptionSettingsSection({ vaultOnly = false }: { vaultOnly?: b
         setCreatingVault(true);
         try {
             await encryption.createVault(passphrase);
+            if (!mountedRef.current) return;
             updateSettings({ vaultRecoveryDrillCompleted: false, vaultRecoveryDrillVaultId: '', ...(vaultOnly ? {} : { encryptionDefaultMode: 'standard' as const }) });
             toast.success(t('recovery_copy.vault_created'));
             setPassphrase('');
             setConfirmPassphrase('');
             setKeyLossAcknowledged(false);
         } catch (e) {
-            toast.error(t('settings.vault_create_failed', { error: recoveryError(e, t) }));
+            if (mountedRef.current) toast.error(t('settings.vault_create_failed', { error: recoveryError(e, t) }));
         } finally {
-            setCreatingVault(false);
+            if (mountedRef.current) setCreatingVault(false);
         }
     };
 
@@ -353,18 +417,27 @@ export function EncryptionSettingsSection({ vaultOnly = false }: { vaultOnly?: b
         setUnlocking(true);
         try {
             await encryption.unlockVault(passphrase);
+            if (!mountedRef.current) return;
             toast.success(t('settings.vault_unlocked_toast'));
             setPassphrase('');
         } catch {
-            toast.error(t('settings.wrong_passphrase'));
+            if (mountedRef.current) toast.error(t('settings.wrong_passphrase'));
         } finally {
-            setUnlocking(false);
+            if (mountedRef.current) setUnlocking(false);
         }
     };
 
     const handleLock = async () => {
-        await encryption.lockVault();
-        toast.success(t('settings.vault_locked_toast'));
+        if (locking) return;
+        setLocking(true);
+        try {
+            await encryption.lockVault();
+            if (mountedRef.current) toast.success(t('settings.vault_locked_toast'));
+        } catch {
+            if (mountedRef.current) toast.error(t('common.operation_failed'));
+        } finally {
+            if (mountedRef.current) setLocking(false);
+        }
     };
 
     const handleChangeVaultPassphrase = async () => {
@@ -380,31 +453,32 @@ export function EncryptionSettingsSection({ vaultOnly = false }: { vaultOnly?: b
         try {
             await requireAndroidReauthentication(t('protection_labels.auth_change'));
             await encryption.changeVaultPassphrase(currentVaultPassphrase, newVaultPassphrase);
+            if (!mountedRef.current) return;
             setCurrentVaultPassphrase('');
             setNewVaultPassphrase('');
             setConfirmNewVaultPassphrase('');
             toast.success(t('settings.vault_passphrase_changed'));
         } catch (error) {
-            toast.error(t('settings.vault_passphrase_change_failed', { error: recoveryError(error, t) }));
+            if (mountedRef.current) toast.error(t('settings.vault_passphrase_change_failed', { error: recoveryError(error, t) }));
         } finally {
-            setChangingVaultPassphrase(false);
+            if (mountedRef.current) setChangingVaultPassphrase(false);
         }
     };
 
     return (
         <div className="encryption-settings space-y-4 w-full">
-            <h3 className="text-xs font-semibold text-telegram-subtext uppercase tracking-wider flex items-center gap-2">
-                <Shield className="w-3.5 h-3.5" />
+            <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-app-text-secondary">
+                <Shield className="h-3.5 w-3.5" />
                 {t('settings.encryption_privacy')}
                 {vaultUnlocked && (
-                    <span className="ml-auto text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-app-text">
+                    <Badge tone="success" className="ms-auto font-mono text-[10px]">
                         {t('settings.vault_unlocked')}
-                    </span>
+                    </Badge>
                 )}
                 {vaultExists && !vaultUnlocked && (
-                    <span className="ml-auto text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-amber-500/10 text-app-text">
+                    <Badge tone="warning" className="ms-auto font-mono text-[10px]">
                         {t('settings.vault_locked')}
-                    </span>
+                    </Badge>
                 )}
             </h3>
 
@@ -420,77 +494,79 @@ export function EncryptionSettingsSection({ vaultOnly = false }: { vaultOnly?: b
                 </section>
             )}
 
-            <div className="p-3 rounded-lg border border-amber-500/20 bg-amber-500/5 space-y-1.5" role="note">
-                <p className="text-xs font-semibold text-app-text flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <Surface className="space-y-1.5 border-app-warning/25 bg-app-warning/5 p-3" role="note">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-app-text">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-app-warning" aria-hidden="true" />
                     {t('settings.encryption_disclaimer_title')}
                 </p>
-                <p className="text-xs leading-relaxed text-telegram-subtext">
+                <p className="text-xs leading-relaxed text-app-text-secondary">
                     {t('settings.encryption_disclaimer_body')}
                 </p>
-            </div>
+            </Surface>
 
             <section className="grid gap-2 sm:grid-cols-3" aria-label={i18n.t('ui_copy.security_center')}>
-                <div className="rounded-lg border border-app-border-subtle bg-app-surface-sunken/25 p-3"><span className="text-[10px] font-semibold uppercase tracking-wider text-app-text-tertiary">{i18n.t('ui_copy.vault')}</span><p className={`mt-1 text-xs font-medium ${vaultUnlocked || vaultExists ? 'text-app-text' : 'text-app-text-secondary'}`}>{vaultUnlocked ? i18n.t('ui_copy.unlocked_session') : vaultExists ? i18n.t('settings.vault_locked') : i18n.t('ui_copy.not_configured')}</p></div>
-                <div className="rounded-lg border border-app-border-subtle bg-app-surface-sunken/25 p-3"><span className="text-[10px] font-semibold uppercase tracking-wider text-app-text-tertiary">{i18n.t('ui_copy.recovery')}</span><p className="mt-1 text-xs font-medium text-app-text">{drillCompleted ? i18n.t('ui_copy.recovery_verified') : i18n.t('ui_copy.action_required')}</p></div>
-                <button type="button" onClick={() => setShowTransparency(true)} className="rounded-lg border border-app-border-subtle bg-app-surface-sunken/25 p-3 text-start hover:border-app-accent/30"><span className="text-[10px] font-semibold uppercase tracking-wider text-app-text-tertiary">{i18n.t("workspace.protection")}</span><p className="mt-1 flex items-center gap-1 text-xs font-medium text-app-accent">{i18n.t('ui_copy.how_it_works')} <HelpCircle className="h-3.5 w-3.5" /></p></button>
+                <Surface className="border-app-border-subtle bg-app-surface-sunken/25 p-3"><span className="text-[10px] font-semibold uppercase tracking-wider text-app-text-tertiary">{i18n.t('ui_copy.vault')}</span><p className={`mt-1 text-xs font-medium ${vaultUnlocked || vaultExists ? 'text-app-text' : 'text-app-text-secondary'}`}>{vaultUnlocked ? i18n.t('ui_copy.unlocked_session') : vaultExists ? i18n.t('settings.vault_locked') : i18n.t('ui_copy.not_configured')}</p></Surface>
+                <Surface className="border-app-border-subtle bg-app-surface-sunken/25 p-3"><span className="text-[10px] font-semibold uppercase tracking-wider text-app-text-tertiary">{i18n.t('ui_copy.recovery')}</span><p className="mt-1 text-xs font-medium text-app-text">{drillCompleted ? i18n.t('ui_copy.recovery_verified') : i18n.t('ui_copy.action_required')}</p></Surface>
+                <button type="button" onClick={() => setShowTransparency(true)} className="quiet-control rounded-container border border-app-border-subtle bg-app-surface-sunken/25 p-3 text-start hover:border-app-accent/30"><span className="text-[10px] font-semibold uppercase tracking-wider text-app-text-tertiary">{i18n.t("workspace.protection")}</span><p className="mt-1 flex items-center gap-1 text-xs font-medium text-app-accent-text">{i18n.t('ui_copy.how_it_works')} <HelpCircle className="h-3.5 w-3.5" /></p></button>
             </section>
 
             {encryption.capabilityState === 'loading' && (
-                <div className="p-3 rounded-lg bg-telegram-hover/50" role="status">
-                    <p className="text-xs text-telegram-subtext text-center">
+                <Surface className="bg-app-surface-sunken/35 p-3" role="status">
+                    <p className="text-center text-xs text-app-text-secondary">
                         {t('settings.encryption_checking')}
                     </p>
-                </div>
+                </Surface>
             )}
 
             {encryption.capabilityState === 'error' && (
-                <div className="p-3 rounded-lg border border-red-500/20 bg-red-500/5 space-y-2" role="alert">
-                    <p className="text-xs font-medium text-red-400">
+                <Surface className="space-y-2 border-app-danger/30 bg-app-danger/10 p-3" role="alert">
+                    <p className="text-xs font-medium text-app-danger">
                         {t('settings.encryption_backend_error')}
                     </p>
-                    <p className="text-xs leading-relaxed text-telegram-subtext">{t('recovery_copy.safety_disabled')}</p>
-                    <button
+                    <p className="text-xs leading-relaxed text-app-text-secondary">{t('recovery_copy.safety_disabled')}</p>
+                    <Button
                         type="button"
+                        variant="secondary"
+                        size="sm"
+                        leadingIcon={<RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />}
                         onClick={() => void encryption.refreshCapabilities()}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-telegram-border px-2.5 py-1.5 text-xs text-telegram-text hover:bg-telegram-hover/50 transition"
+                        className="h-auto px-2.5 py-1.5 text-xs"
                     >
-                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                         {t('settings.retry_encryption_check')}
-                    </button>
-                </div>
+                    </Button>
+                </Surface>
             )}
 
             {encryption.capabilityState === 'blocked' && caps && (
-                <div className="p-3 rounded-lg border border-amber-500/20 bg-amber-500/5 space-y-2" role="status">
-                    <p className="text-xs font-medium text-telegram-text">
+                <Surface className="space-y-2 border-app-warning/25 bg-app-warning/10 p-3" role="status">
+                    <p className="text-xs font-medium text-app-text">
                         {t('settings.encryption_safety_pause_title')}
                     </p>
-                    <p className="text-xs leading-relaxed text-telegram-subtext">
+                    <p className="text-xs leading-relaxed text-app-text-secondary">
                         {t('settings.encryption_safety_pause_body')}
                     </p>
                     {encryption.inventory && encryption.inventory.total_files > 0 && (
-                        <p className="text-xs text-amber-500">
+                        <p className="text-xs text-app-text">
                             {t('settings.encryption_experimental_inventory', { count: encryption.inventory.total_files })}
                         </p>
                     )}
-                    <p className="text-[10px] text-telegram-subtext">{t('recovery_copy.safety_paused')}</p>
-                </div>
+                    <p className="text-[10px] text-app-text-secondary">{t('recovery_copy.safety_paused')}</p>
+                </Surface>
             )}
 
             {encryption.capabilityState === 'disabled' && (
-                <div className="p-3 rounded-lg bg-telegram-hover/50">
-                    <p className="text-xs text-telegram-subtext text-center">
+                <Surface className="bg-app-surface-sunken/35 p-3">
+                    <p className="text-center text-xs text-app-text-secondary">
                         {t('settings.encryption_disabled')}
                     </p>
-                </div>
+                </Surface>
             )}
 
             {encryption.isLoaded && encryption.capabilityState === 'ready' && encryption.vaultStatus === null && (
-                <div role="alert" className="rounded-lg border border-app-warning/25 bg-app-warning/5 p-3 text-xs text-app-text-secondary">
+                <Surface role="alert" className="border-app-warning/25 bg-app-warning/5 p-3 text-xs text-app-text-secondary">
                     <p>{t('settings.encryption_backend_error')}</p>
-                    <button type="button" onClick={() => void encryption.refreshVaultStatus()} className="quiet-control mt-2 min-h-11 px-3 text-app-text">{t('settings.retry_encryption_check')}</button>
-                </div>
+                    <Button type="button" variant="secondary" onClick={() => void encryption.refreshVaultStatus()} className="mt-2 h-auto min-h-11 px-3">{t('settings.retry_encryption_check')}</Button>
+                </Surface>
             )}
 
             {cryptoReady && !vaultOnly && (
@@ -522,59 +598,63 @@ export function EncryptionSettingsSection({ vaultOnly = false }: { vaultOnly?: b
 
             {/* Vault Management */}
             {cryptoReady && (
-                <div className="p-4 rounded-lg bg-telegram-hover/50 space-y-3 border border-telegram-border/30">
-                    <h4 className="text-sm font-semibold text-telegram-text flex items-center gap-2">
-                        <Key className="w-4 h-4 text-telegram-primary" />
+                <Surface className="space-y-3 border-app-border p-4">
+                    <h4 className="flex items-center gap-2 text-sm font-semibold text-app-text">
+                        <Key className="h-4 w-4 text-app-accent-text" />
                         {t('settings.vault_management')}
                     </h4>
 
                     {!vaultExists ? (
                         /* Create Vault */
                         <div className="space-y-3">
-                            <p className="text-xs text-telegram-subtext">
+                            <p className="text-xs text-app-text-secondary">
                                 {t('settings.vault_create_prompt')}
                             </p>
                             <div className="relative">
-                                <input
+                                <Input
                                     type={showPassphrase ? 'text' : 'password'}
                                     placeholder={t('settings.vault_passphrase_placeholder')}
                                     value={passphrase}
                                     onChange={e => setPassphrase(e.target.value)}
-                                    className="w-full bg-telegram-bg border border-telegram-border rounded-md px-3 py-2 pr-9 text-sm text-telegram-text focus:outline-none focus:border-telegram-primary/50 transition placeholder:text-telegram-subtext/50"
+                                    className="h-auto px-3 py-2 pe-11 text-sm"
                                 />
-                                <button
-                                    type="button" aria-label={t(showPassphrase ? 'settings.hide_passphrase' : 'settings.show_passphrase')} aria-pressed={showPassphrase}
+                                <IconButton
+                                    type="button"
+                                    label={t(showPassphrase ? 'settings.hide_passphrase' : 'settings.show_passphrase')}
+                                    aria-pressed={showPassphrase}
                                     onClick={() => setShowPassphrase(!showPassphrase)}
-                                    className="absolute right-0 top-1/2 flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center text-telegram-subtext hover:text-telegram-text transition"
+                                    className="absolute end-0 top-1/2 min-h-11 min-w-11 -translate-y-1/2"
                                 >
-                                    {showPassphrase ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                                </button>
+                                    {showPassphrase ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </IconButton>
                             </div>
-                            <input
+                            <Input
                                 type={showPassphrase ? 'text' : 'password'}
                                 placeholder={t('settings.confirm_passphrase')}
                                 value={confirmPassphrase}
                                 onChange={e => setConfirmPassphrase(e.target.value)}
-                                className="w-full bg-telegram-bg border border-telegram-border rounded-md px-3 py-2 text-sm text-telegram-text focus:outline-none focus:border-telegram-primary/50 transition placeholder:text-telegram-subtext/50"
+                                className="h-auto px-3 py-2 text-sm"
                             />
-                            <label className="flex items-start gap-2 rounded-md border border-amber-500/20 bg-amber-500/5 p-2.5 cursor-pointer">
+                            <label className="flex cursor-pointer items-start gap-2 rounded-control border border-app-warning/25 bg-app-warning/5 p-2.5">
                                 <input
                                     type="checkbox"
                                     checked={keyLossAcknowledged}
                                     onChange={event => setKeyLossAcknowledged(event.target.checked)}
-                                    className="mt-0.5 h-3.5 w-3.5 accent-current"
+                                    className="mt-0.5 h-3.5 w-3.5 accent-app-accent"
                                 />
-                                <span className="text-[11px] leading-relaxed text-telegram-subtext">
+                                <span className="text-[11px] leading-relaxed text-app-text-secondary">
                                     {t('settings.encryption_disclaimer_acknowledgement')}
                                 </span>
                             </label>
-                            <button
+                            <Button
+                                type="button"
+                                variant="primary"
                                 onClick={handleCreateVault}
                                 disabled={creatingVault || passphrase.length < 8 || !keyLossAcknowledged}
-                                className="w-full py-2 rounded-lg text-sm font-medium bg-telegram-primary text-app-accent-contrast hover:bg-app-accent-hover transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="h-auto w-full py-2 text-sm font-medium"
                             >
                                 {creatingVault ? t('settings.creating_vault') : t('settings.create_vault')}
-                            </button>
+                            </Button>
 
                         </div>
                     ) : vaultUnlocked ? (
@@ -583,52 +663,56 @@ export function EncryptionSettingsSection({ vaultOnly = false }: { vaultOnly?: b
                             <p className="text-xs text-app-text">
                                 {t('settings.vault_is_unlocked')}
                             </p>
-                            <button
-                                onClick={handleLock}
-                                className="w-full py-2 rounded-lg text-sm font-medium bg-amber-500/10 text-app-text hover:bg-amber-500/20 transition border border-amber-500/20"
+                            <Button
+                                type="button"
+                                variant="secondary"
+                                leadingIcon={<Lock className="h-4 w-4" />}
+                                onClick={() => void handleLock()}
+                                disabled={locking}
+                                className="h-auto w-full border-app-warning/25 bg-app-warning/10 py-2 text-sm font-medium"
                             >
-                                <Lock className="w-4 h-4 inline mr-1.5" />
                                 {t('settings.lock_vault_now')}
-                            </button>
+                            </Button>
                             {recoveryAvailable && !drillCompleted && (
                                 <RecoveryDrillPanel encryption={encryption} onComplete={() => updateSettings({ vaultRecoveryDrillCompleted: true, vaultRecoveryDrillVaultId: vaultId })} />
                             )}
-                            <details className="rounded-lg border border-telegram-border/30 bg-telegram-bg p-3">
-                                <summary className="cursor-pointer text-xs font-medium text-telegram-text">
+                            <details className="rounded-control border border-app-border bg-app-surface-sunken/30 p-3">
+                                <summary className="cursor-pointer text-xs font-medium text-app-text">
                                     {t('settings.change_vault_passphrase')}
                                 </summary>
                                 <div className="mt-3 space-y-2">
-                                    <input
+                                    <Input
                                         type="password"
                                         autoComplete="current-password"
                                         aria-label={t('settings.current_vault_passphrase')}
                                         value={currentVaultPassphrase}
                                         onChange={event => setCurrentVaultPassphrase(event.target.value)}
                                         placeholder={t('settings.current_vault_passphrase')}
-                                        className="w-full rounded-md border border-telegram-border bg-telegram-bg px-3 py-2 text-xs text-telegram-text"
+                                        className="h-auto px-3 py-2 text-xs"
                                     />
-                                    <input
+                                    <Input
                                         type="password"
                                         value={newVaultPassphrase}
                                         onChange={event => setNewVaultPassphrase(event.target.value)}
                                         placeholder={t('settings.new_vault_passphrase')}
-                                        className="w-full rounded-md border border-telegram-border bg-telegram-bg px-3 py-2 text-xs text-telegram-text"
+                                        className="h-auto px-3 py-2 text-xs"
                                     />
-                                    <input
+                                    <Input
                                         type="password"
                                         value={confirmNewVaultPassphrase}
                                         onChange={event => setConfirmNewVaultPassphrase(event.target.value)}
                                         placeholder={t('settings.confirm_passphrase')}
-                                        className="w-full rounded-md border border-telegram-border bg-telegram-bg px-3 py-2 text-xs text-telegram-text"
+                                        className="h-auto px-3 py-2 text-xs"
                                     />
-                                    <button
+                                    <Button
                                         type="button"
+                                        variant="secondary"
                                         onClick={handleChangeVaultPassphrase}
                                         disabled={changingVaultPassphrase || !currentVaultPassphrase || newVaultPassphrase.length < 8}
-                                        className="w-full rounded-md bg-telegram-primary/10 py-2 text-xs font-medium text-telegram-primary disabled:opacity-50"
+                                        className="h-auto w-full border-app-accent/30 py-2 text-xs font-medium"
                                     >
                                         {changingVaultPassphrase ? t('settings.saving') : t('settings.change_vault_passphrase')}
-                                    </button>
+                                    </Button>
                                 </div>
                             </details>
                             {recoveryAvailable && (
@@ -641,41 +725,45 @@ export function EncryptionSettingsSection({ vaultOnly = false }: { vaultOnly?: b
                     ) : (
                         /* Locked Vault */
                         <div className="space-y-3">
-                            <p className="text-xs text-app-text/70">
+                            <p className="text-xs text-app-text-secondary">
                                 {t('settings.vault_is_locked')}
                             </p>
                             <div className="relative">
-                                <input
+                                <Input
                                     type={showPassphrase ? 'text' : 'password'}
                                     placeholder={t('settings.vault_passphrase_placeholder')}
                                     value={passphrase}
                                     onChange={e => setPassphrase(e.target.value)}
-                                    onKeyDown={e => { if (e.key === 'Enter') handleUnlock(); }}
-                                    className="w-full bg-telegram-bg border border-telegram-border rounded-md px-3 py-2 pr-9 text-sm text-telegram-text focus:outline-none focus:border-telegram-primary/50 transition placeholder:text-telegram-subtext/50"
+                                    onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleUnlock(); }}
+                                    className="h-auto px-3 py-2 pe-11 text-sm"
                                 />
-                                <button
-                                    type="button" aria-label={t(showPassphrase ? 'settings.hide_passphrase' : 'settings.show_passphrase')} aria-pressed={showPassphrase}
+                                <IconButton
+                                    type="button"
+                                    label={t(showPassphrase ? 'settings.hide_passphrase' : 'settings.show_passphrase')}
+                                    aria-pressed={showPassphrase}
                                     onClick={() => setShowPassphrase(!showPassphrase)}
-                                    className="absolute right-0 top-1/2 flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center text-telegram-subtext hover:text-telegram-text transition"
+                                    className="absolute end-0 top-1/2 min-h-11 min-w-11 -translate-y-1/2"
                                 >
-                                    {showPassphrase ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                                </button>
+                                    {showPassphrase ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </IconButton>
                             </div>
-                            <button
+                            <Button
+                                type="button"
+                                variant="primary"
                                 onClick={handleUnlock}
                                 disabled={unlocking || !passphrase}
-                                className="w-full py-2 rounded-lg text-sm font-medium bg-telegram-primary text-app-accent-contrast hover:bg-app-accent-hover transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="h-auto w-full py-2 text-sm font-medium"
                             >
                                 {unlocking ? t('settings.unlocking') : t('settings.unlock_vault')}
-                            </button>
+                            </Button>
                         </div>
                     )}
                     {recoveryAvailable && (!vaultExists || !vaultUnlocked) && (
-                        <div className="border-t border-telegram-border/30 pt-3">
+                        <div className="border-t border-app-border-subtle pt-3">
                             <ImportRecoverySection encryption={encryption} vaultUnlocked={false} />
                         </div>
                     )}
-                </div>
+                </Surface>
             )}
             {showTransparency && <EncryptionTransparencyDialog onClose={() => setShowTransparency(false)} />}
         </div>

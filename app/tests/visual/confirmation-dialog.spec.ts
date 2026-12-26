@@ -24,8 +24,10 @@ test('sign-out confirmation closes and resolves, including repeated use and canc
     await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId('decisions')).toHaveText('[true,true,true,false]');
     await open.click();
+    await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
+    await expect(open).toBeFocused();
     await expect(page.getByTestId('decisions')).toHaveText('[true,true,true,false,false]');
     expect(errors).toEqual([]);
 });

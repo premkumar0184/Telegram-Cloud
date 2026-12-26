@@ -47,7 +47,17 @@ function QueuePlaybackAction({ paused = false, direction, onClick, header = fals
   const action = t(paused ? 'activity.resume' : 'activity.pause');
   const title = t(direction === 'upload' ? 'activity.uploads' : 'activity.downloads');
   const Icon = paused ? Play : Pause;
-  return <button type="button" onClick={onClick} aria-label={`${action} ${title}`} className={`quiet-control flex shrink-0 items-center gap-1.5 text-app-text-secondary ${header ? 'min-h-9 border border-app-border px-3 text-badge font-medium' : 'min-h-8 px-2'}`}><Icon className="h-3.5 w-3.5" aria-hidden="true" />{action}{header && ` ${title}`}</button>;
+  return (
+    <Button
+      variant={header ? 'secondary' : 'ghost'}
+      size={header ? 'sm' : 'xs'}
+      onClick={onClick}
+      aria-label={`${action} ${title}`}
+      leadingIcon={<Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+    >
+      {header ? `${action} ${title}` : action}
+    </Button>
+  );
 }
 
 function statusKey(status: TransferStatus) {
@@ -143,9 +153,9 @@ function TransferRow({
     : null;
 
   return (
-    <article data-testid={`transfer-row-${item.id}`} className="space-y-2 border-t border-app-border-subtle px-4 py-3 first:border-t-0">
+    <article data-testid={`transfer-row-${item.id}`} className="space-y-2 border-t border-app-border-subtle px-4 py-3 transition-colors first:border-t-0 hover:bg-app-hover">
       <div className="flex min-w-0 items-start gap-3">
-        <span className={`mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-control ${direction === 'upload' ? 'bg-app-selected text-app-accent' : 'bg-app-info/10 text-app-info'}`} aria-hidden="true">
+        <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-control ${direction === 'upload' ? 'bg-app-selected text-app-accent-text' : 'bg-app-info/10 text-app-info'}`} aria-hidden="true">
           {direction === 'upload' ? <UploadCloud className="h-4 w-4" /> : <Download className="h-4 w-4" />}
         </span>
         <div className="min-w-0 flex-1">
@@ -164,8 +174,8 @@ function TransferRow({
       <TransferProgress item={item} label={name} />
       {direction === 'upload' && (destination || protection) && (
         <details className="group rounded-control border border-app-border-subtle bg-app-surface-sunken/25 px-3 py-2">
-          <summary className="flex min-h-7 cursor-pointer list-none items-center gap-1.5 text-badge font-medium text-app-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-app-accent">
-            <ChevronDown className="h-3.5 w-3.5 group-open:rotate-180" aria-hidden="true" />
+          <summary className="flex min-h-7 cursor-pointer list-none select-none items-center gap-1.5 rounded-control text-badge font-medium text-app-text-secondary transition-colors hover:text-app-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-app-accent">
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-open:rotate-180" aria-hidden="true" />
             {t('activity.details')}
           </summary>
           <dl className="mt-2 grid gap-2 border-t border-app-border-subtle pt-2 text-metadata sm:grid-cols-2">
@@ -212,17 +222,17 @@ function TransferQueueSection({
   const canClear = items.some(item => ['success', 'error', 'cancelled'].includes(item.status));
   return (
     <section aria-label={title}>
-      <header className="flex flex-wrap items-center justify-between gap-2 border-t border-app-border-subtle bg-app-surface-sunken/25 px-4 py-2.5 first:border-t-0">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-t border-app-border-subtle bg-app-surface-sunken/25 px-4 py-2 first:border-t-0">
         <div className="flex items-center gap-2">
           <h3 className="text-xs font-semibold text-app-text">{title}</h3>
-          <Badge>{items.length}</Badge>
+          <Badge className="tabular-nums">{items.length}</Badge>
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-badge">
+        <div className="flex flex-wrap items-center gap-1.5">
           {onRetryFailed && <RetryFailedUploadsButton count={items.filter(item => item.status === 'error').length} busy={retryBusy} onRetry={onRetryFailed} />}
           {direction === 'download' && canPause && <QueuePlaybackAction direction={direction} onClick={onPause} />}
           {direction === 'download' && paused > 0 && <QueuePlaybackAction direction={direction} onClick={onResume} paused />}
-          {canCancel && <button type="button" onClick={onCancelAll} className="quiet-control min-h-8 px-2 text-app-danger" aria-label={`${t('activity.cancel')} ${title}`}>{t('common.cancel')}</button>}
-          <button type="button" onClick={onClear} disabled={!canClear} className="quiet-control min-h-8 px-2 text-app-accent disabled:opacity-45">{t('settings.clear')}</button>
+          {canCancel && <Button variant="ghost" size="xs" onClick={onCancelAll} className="!text-app-danger hover:!text-app-danger" aria-label={`${t('activity.cancel')} ${title}`}>{t('common.cancel')}</Button>}
+          <Button variant="ghost" size="xs" onClick={onClear} disabled={!canClear}>{t('settings.clear')}</Button>
         </div>
       </header>
       {items.length === 0
@@ -290,12 +300,12 @@ export function TransferCenter({
     + (aggregateSpeed > 0 ? ` · ${formatBytes(aggregateSpeed)}/s` : '');
 
   return (
-    <aside data-testid="transfer-center" data-ui-motion onKeyDown={stopControlShortcuts} className={`quiet-raised ui-enter fixed bottom-4 end-4 z-50 flex max-h-[min(560px,calc(100dvh-12rem))] flex-col overflow-hidden ${expanded ? 'w-[min(600px,calc(100vw-2rem))]' : 'w-[min(360px,calc(100vw-2rem))]'}`} aria-label={t('activity.title')}>
+    <aside data-testid="transfer-center" data-ui-motion onKeyDown={stopControlShortcuts} className={`quiet-raised ui-enter fixed bottom-4 end-4 z-50 flex max-h-[min(560px,calc(100dvh-16rem))] flex-col overflow-hidden ${expanded ? 'w-[min(600px,calc(100vw-2rem))]' : 'w-[min(360px,calc(100vw-2rem))]'}`} aria-label={t('activity.title')}>
       <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-app-border-subtle px-4 py-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-app-selected text-app-accent" aria-hidden="true"><UploadCloud className="h-4 w-4" /></div>
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-app-selected text-app-accent-text" aria-hidden="true"><UploadCloud className="h-4 w-4" /></div>
         <div className="min-w-0 flex-1">
-          <h2 className="text-base font-semibold text-app-text">{t('common.transfers')}</h2>
-          <p className="truncate text-metadata text-app-text-secondary" title={summary}>{summary}</p>
+          <h2 className="text-app-title font-semibold text-app-text">{t('common.transfers')}</h2>
+          <p className="mt-0.5 truncate text-metadata tabular-nums text-app-text-secondary" title={summary}>{summary}</p>
         </div>
         {expanded && uploads.some(item => canCancelTransfer(item) && item.status !== 'paused') && <QueuePlaybackAction direction="upload" onClick={onPauseUploads} header />}
         {expanded && pausedUploads > 0 && <QueuePlaybackAction direction="upload" onClick={onResumeUploads} paused header />}
@@ -311,7 +321,7 @@ export function TransferCenter({
       </header>
 
       {expanded && (
-        <div className="flex shrink-0 justify-end border-b border-app-border-subtle px-4 py-2">
+        <div className="flex shrink-0 items-center justify-end border-b border-app-border-subtle bg-app-surface-sunken/25 px-4 py-2">
           <TransferSortControl value={sortOrder} onChange={setSortOrder} />
         </div>
       )}
@@ -321,7 +331,7 @@ export function TransferCenter({
           {uploads.length > 0 && <TransferQueueSection direction="upload" items={sortedUploads} paused={pausedUploads} folders={folders} onPause={onPauseUploads} onResume={onResumeUploads} onCancelAll={onCancelUploads} onClear={onClearUploads} onCancel={onCancelUpload} onRetry={onRetryUpload} onRetryFailed={onRetryFailedUploads} retryBusy={retryingFailedUploads} />}
           {downloads.length > 0 && <TransferQueueSection direction="download" items={sortedDownloads} paused={pausedDownloads} folders={folders} onPause={onPauseDownloads} onResume={onResumeDownloads} onCancelAll={onCancelDownloads} onClear={onClearDownloads} onCancel={onCancelDownload} onRetry={onRetryDownload} />}
           {allComplete && (
-            <div className="flex items-center gap-3 border-t border-app-border-subtle px-4 py-3 text-sm" role="status">
+            <div className="flex items-center gap-2.5 border-t border-app-border-subtle bg-app-success/10 px-4 py-2.5 text-ui" role="status">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-app-success" aria-hidden="true" />
               <span className="font-medium text-app-text">{t('activity.status_completed')}</span>
             </div>

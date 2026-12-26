@@ -7,9 +7,12 @@ import { useTranslation } from 'react-i18next';
 import { ArchiveEntry, TelegramFile, TelegramFolder } from '../../../types';
 import { formatBytes } from '../../../utils';
 import { toast } from 'sonner';
-import { useModalFocus } from '../../../hooks/useModalFocus';
+import { isTopModal, useModalFocus } from '../../../hooks/useModalFocus';
 import { userFacingError } from '../../../services/userFacingError';
 import { invalidateFolderFileQueries } from '../../../services/fileListRefresh';
+import { Button } from '../../ui/Button';
+import { IconButton } from '../../ui/IconButton';
+import { Progress } from '../../ui/Feedback';
 import i18n from '../../../i18n';
 
 interface ArchiveViewerModalProps {
@@ -104,6 +107,7 @@ export function ArchiveViewerModal({
     const [extractAllTargetFolderId, setExtractAllTargetFolderId] = useState<number | null>(activeFolderId ?? null);
     const [extractAllFolderMenuOpen, setExtractAllFolderMenuOpen] = useState(false);
     const extractAllMenuRef = useRef<HTMLDivElement | null>(null);
+    const extractAllTriggerRef = useRef<HTMLButtonElement | null>(null);
     const extractAllCancelledRef = useRef(false);
     const extractAllCurrentTransferRef = useRef<string>('');
     const extractAllProgressUnlisten = useRef<UnlistenFn | null>(null);
@@ -113,7 +117,7 @@ export function ArchiveViewerModal({
     const [extractAllProgress, setExtractAllProgress] = useState<UploadProgress | null>(null);
     const [extractAllCurrentEntryIndex, setExtractAllCurrentEntryIndex] = useState<number | null>(null);
 
-    // Close extract-all folder menu on click outside
+    // Close extract-all folder menu on click outside or Escape
     useEffect(() => {
         if (!extractAllFolderMenuOpen) return;
         const fn = (e: MouseEvent) => {
@@ -121,8 +125,20 @@ export function ArchiveViewerModal({
                 setExtractAllFolderMenuOpen(false);
             }
         };
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                setExtractAllFolderMenuOpen(false);
+                extractAllTriggerRef.current?.focus();
+            }
+        };
         document.addEventListener('mousedown', fn);
-        return () => document.removeEventListener('mousedown', fn);
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => {
+            document.removeEventListener('mousedown', fn);
+            window.removeEventListener('keydown', onKeyDown, true);
+        };
     }, [extractAllFolderMenuOpen]);
 
     const extractAllTargetName = extractAllTargetFolderId === null
@@ -295,22 +311,38 @@ export function ArchiveViewerModal({
             }
         }
 
+        setExtractAllFolderMenuOpen(false);
         load();
         return () => { cancelled = true; };
     }, [file.id, activeFolderId]);
 
-    // Keyboard: Escape to close, arrow keys to navigate
+    // Keyboard: arrow keys to navigate
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'ArrowRight' && onNext) {
-                onNext();
-            } else if (e.key === 'ArrowLeft' && onPrev) {
-                onPrev();
+            if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || extractAllFolderMenuOpen || !isTopModal(panelRef.current)) return;
+            if (panelRef.current?.querySelector('[data-archive-folder-menu]')) return;
+            const target = e.target instanceof Element ? e.target : null;
+            if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="menu"], [data-archive-folder-menu]')) return;
+
+            const isRtl = document.documentElement.dir === 'rtl';
+            const key = e.key.toLowerCase();
+            if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                (isRtl ? onPrev : onNext)?.();
+            } else if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                (isRtl ? onNext : onPrev)?.();
+            } else if (key === 'l') {
+                e.preventDefault();
+                onNext?.();
+            } else if (key === 'j') {
+                e.preventDefault();
+                onPrev?.();
             }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [onClose, onNext, onPrev]);
+    }, [onNext, onPrev, extractAllFolderMenuOpen]);
 
     const totalSize = entries?.reduce((sum, e) => sum + (e.is_dir ? 0 : e.size), 0) ?? 0;
     const fileCount = entries?.filter(e => !e.is_dir).length ?? 0;
@@ -324,20 +356,22 @@ export function ArchiveViewerModal({
             {/* Arrow navigation buttons */}
             {prevFile && onPrev && (
                 <button
+                    type="button"
                     onClick={(e) => { e.stopPropagation(); onPrev(); }}
                     className="viewer-navigation absolute start-4 top-1/2 z-[210] -translate-y-1/2"
                     aria-label={i18n.t('viewer.previous_file')}
                 >
-                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                    <svg className="rtl:rotate-180" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
                 </button>
             )}
             {nextFile && onNext && (
                 <button
+                    type="button"
                     onClick={(e) => { e.stopPropagation(); onNext(); }}
                     className="viewer-navigation absolute end-4 top-1/2 z-[210] -translate-y-1/2"
                     aria-label={i18n.t('viewer.next_file')}
                 >
-                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                    <svg className="rtl:rotate-180" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
                 </button>
             )}
 
@@ -347,15 +381,15 @@ export function ArchiveViewerModal({
                 aria-modal="true"
                 aria-label={`Archive contents: ${file.name}`}
                 tabIndex={-1}
-                className="quiet-raised flex max-h-[82vh] w-[min(640px,calc(100vw-2rem))] flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+                className="quiet-raised flex max-h-[82vh] w-[min(640px,calc(100vw-2rem))] flex-col overflow-hidden ui-enter-pop"
                 onClick={e => e.stopPropagation()}
             >
                 {/* Header */}
                 <div className="flex min-h-12 shrink-0 items-center justify-between border-b border-app-border-subtle px-3 py-2">
                     <div className="flex min-w-0 items-center gap-2.5">
-                        <FileArchive className="h-5 w-5 shrink-0 text-app-accent" />
+                        <FileArchive className="h-5 w-5 shrink-0 text-app-accent-text" />
                         <div className="min-w-0">
-                            <h3 className="truncate text-ui font-medium text-app-text" title={file.name}>{file.name}</h3>
+                            <h2 id="archive-viewer-title" className="truncate text-ui font-medium text-app-text" title={file.name}>{file.name}</h2>
                             <p className="text-badge text-app-text-tertiary">{file.sizeStr}</p>
                         </div>
                     </div>
@@ -365,13 +399,12 @@ export function ArchiveViewerModal({
                                 {currentIndex + 1} / {totalItems}
                             </span>
                         )}
-                        <button
+                        <IconButton
                             onClick={onClose}
-                            className="quiet-control flex h-8 w-8 items-center justify-center text-app-text-secondary hover:text-app-text"
-                            aria-label={i18n.t('viewer.close_archive')}
+                            label={i18n.t('viewer.close_archive')}
                         >
                             <X className="h-4 w-4" />
-                        </button>
+                        </IconButton>
                     </div>
                 </div>
 
@@ -397,36 +430,45 @@ export function ArchiveViewerModal({
                             {fileCount > 0 && (
                                 <div className="flex items-center gap-0.5 relative" ref={extractAllMenuRef}>
                                     {extractAllBusy && !extractAllCancelled && (
-                                        <span className="text-[10px] text-telegram-primary mr-1 tabular-nums">
+                                        <span className="text-[10px] text-app-accent-text mr-1 tabular-nums">
                                             {extractAllDone}/{fileCount}
                                         </span>
                                     )}
 
                                     {extractAllBusy ? (
                                         /* Cancel button during operation */
-                                        <button
+                                        <Button
+                                            variant="danger"
+                                            size="xs"
                                             onClick={handleCancelExtractAll}
                                             disabled={extractAllCancelled}
-                                            className="quiet-control flex h-7 items-center gap-1 bg-app-danger/10 px-2 text-badge font-medium text-app-danger disabled:opacity-40"
+                                            leadingIcon={<Square className="w-3 h-3" />}
+                                            className="gap-1 px-2 text-badge"
                                             title="Cancel Extract All"
                                         >
-                                            <Square className="w-3 h-3" />
                                             <span>{extractAllCancelled ? 'Stopping...' : `Cancel (${extractAllDone}/${fileCount})`}</span>
-                                        </button>
+                                        </Button>
                                     ) : (
                                         /* Extract All button + folder dropdown (idle) */
                                         <>
-                                            <button
+                                            <Button
+                                                variant="secondary"
+                                                size="xs"
                                                 onClick={handleExtractAll}
-                                                className="quiet-control flex h-7 items-center gap-1 rounded-e-none bg-app-success/10 px-2 text-badge font-medium text-app-success"
+                                                leadingIcon={<Zap className="w-3 h-3" />}
+                                                className="gap-1 rounded-e-none !border-app-success/20 !bg-app-success/10 px-2 text-badge text-app-text"
                                                 title={`Extract all ${fileCount} files to ${extractAllTargetName}`}
                                             >
-                                                <Zap className="w-3 h-3" />
                                                 <span>{t('archive.extract_all')} ({fileCount})</span>
-                                            </button>
+                                            </Button>
                                             <button
+                                                type="button"
+                                                ref={extractAllTriggerRef}
                                                 onClick={(e) => { e.stopPropagation(); setExtractAllFolderMenuOpen(o => !o); }}
-                                                className="quiet-control flex h-7 items-center rounded-s-none border-s border-app-success/20 bg-app-success/10 px-1.5 text-app-success"
+                                                aria-expanded={extractAllFolderMenuOpen}
+                                                aria-haspopup="menu"
+                                                aria-label={`${t('archive.extract_all_to')}: ${extractAllTargetName}`}
+                                                className="quiet-control flex h-7 items-center rounded-s-none border border-s-0 border-app-success/20 bg-app-success/10 px-1.5 text-app-text"
                                                 title={`Bulk target: ${extractAllTargetName}`}
                                             >
                                                 <ChevronDown className={`w-2.5 h-2.5 transition-transform ${extractAllFolderMenuOpen ? 'rotate-180' : ''}`} />
@@ -437,7 +479,8 @@ export function ArchiveViewerModal({
                                     {/* Bulk folder dropdown */}
                                     {extractAllFolderMenuOpen && (
                                         <div
-                                            className="quiet-menu absolute end-0 top-full z-[220] mt-1 w-48 overflow-hidden p-1 animate-in fade-in slide-in-from-top-1 duration-100"
+                                            data-archive-folder-menu
+                                            className="quiet-menu absolute end-0 top-full z-[220] mt-1 w-48 overflow-hidden p-1 ui-enter"
                                             onClick={e => e.stopPropagation()}
                                         >
                                             <div className="border-b border-app-border-subtle px-2 py-1.5">
@@ -445,8 +488,9 @@ export function ArchiveViewerModal({
                                             </div>
                                             <div className="max-h-48 overflow-y-auto py-1">
                                                 <button
-                                                    onClick={() => { setExtractAllTargetFolderId(null); setExtractAllFolderMenuOpen(false); }}
-                                                    className={`quiet-menu-item gap-2 text-start ${extractAllTargetFolderId === null ? 'bg-app-success/10 text-app-success' : 'text-app-text'}`}
+                                                    type="button"
+                                                    onClick={() => { setExtractAllTargetFolderId(null); setExtractAllFolderMenuOpen(false); extractAllTriggerRef.current?.focus(); }}
+                                                    className={`quiet-menu-item gap-2 text-start ${extractAllTargetFolderId === null ? 'bg-app-success/10 text-app-text' : 'text-app-text'}`}
                                                 >
                                                     <HardDrive className="w-3.5 h-3.5 shrink-0" />
                                                     <span className="truncate">{t('common.saved_messages')}</span>
@@ -456,9 +500,10 @@ export function ArchiveViewerModal({
                                                 </button>
                                                 {folders.map(f => (
                                                     <button
+                                                        type="button"
                                                         key={f.id}
-                                                        onClick={() => { setExtractAllTargetFolderId(f.id); setExtractAllFolderMenuOpen(false); }}
-                                                        className={`quiet-menu-item gap-2 text-start ${extractAllTargetFolderId === f.id ? 'bg-app-success/10 text-app-success' : 'text-app-text'}`}
+                                                        onClick={() => { setExtractAllTargetFolderId(f.id); setExtractAllFolderMenuOpen(false); extractAllTriggerRef.current?.focus(); }}
+                                                        className={`quiet-menu-item gap-2 text-start ${extractAllTargetFolderId === f.id ? 'bg-app-success/10 text-app-text' : 'text-app-text'}`}
                                                     >
                                                         <Folder className="w-3.5 h-3.5 shrink-0" />
                                                         <span className="truncate">{f.name}</span>
@@ -477,23 +522,28 @@ export function ArchiveViewerModal({
                 )}
 
                 {/* Content */}
-                <div className="flex-1 overflow-y-auto min-h-0">
+                <div
+                    tabIndex={0}
+                    role="region"
+                    aria-labelledby="archive-viewer-title"
+                    className="flex-1 overflow-y-auto min-h-0 focus-visible:outline-offset-[-2px]"
+                >
                     {/* Loading */}
                     {loading && (
-                        <div className="flex flex-col items-center justify-center space-y-3 py-14">
-                            <Loader2 className="h-6 w-6 animate-spin text-app-accent" />
+                        <div role="status" className="flex flex-col items-center justify-center space-y-3 py-14">
+                            <Loader2 className="h-6 w-6 animate-spin text-app-accent-text" />
                             <p className="text-metadata text-app-text-secondary">{t('common.loading')}</p>
                         </div>
                     )}
 
                     {/* Error */}
                     {error && !loading && (
-                        <div className="flex flex-col items-center justify-center py-16 space-y-3 px-6">
-                            <AlertTriangle className="w-10 h-10 text-amber-500" />
-                            <p className="text-sm text-center text-telegram-text font-medium">
+                        <div role="alert" className="flex flex-col items-center justify-center py-16 space-y-3 px-6">
+                            <AlertTriangle className="w-10 h-10 text-app-warning" />
+                            <p className="text-sm text-center text-app-text font-medium">
                                 {t('archive.failed_read')}
                             </p>
-                            <p className="text-xs text-center text-telegram-subtext max-w-sm break-words">
+                            <p className="text-xs text-center text-app-text-secondary max-w-sm break-words">
                                 {error}
                             </p>
                         </div>
@@ -502,8 +552,8 @@ export function ArchiveViewerModal({
                     {/* Empty */}
                     {entries && entries.length === 0 && !loading && !error && (
                         <div className="flex flex-col items-center justify-center py-16 space-y-3">
-                            <Archive className="w-10 h-10 text-telegram-subtext/50" />
-                            <p className="text-sm text-telegram-subtext">{t('archive.empty_archive')}</p>
+                            <Archive className="w-10 h-10 text-app-text-tertiary" aria-hidden="true" />
+                            <p className="text-sm text-app-text-secondary">{t('archive.empty_archive')}</p>
                         </div>
                     )}
 
@@ -518,7 +568,7 @@ export function ArchiveViewerModal({
                                     {/* Icon */}
                                     <div className="shrink-0">
                                         {entry.is_dir ? (
-                                            <Folder className="h-4 w-4 text-app-accent" />
+                                            <Folder className="h-4 w-4 text-app-accent-text" />
                                         ) : (
                                             <File className="h-4 w-4 text-app-text-tertiary" />
                                         )}
@@ -534,32 +584,31 @@ export function ArchiveViewerModal({
                                             extractAllProgress ? (
                                                 /* Upload progress bar */
                                                 <div className="flex items-center gap-1.5 mt-1">
-                                                    <div className="flex-1 h-1 bg-telegram-hover rounded-full overflow-hidden max-w-[160px]">
-                                                        <div
-                                                            className="h-full bg-emerald-500 rounded-full transition-all duration-300 ease-out"
-                                                            style={{ width: `${Math.min(extractAllProgress.percent, 99)}%` }}
-                                                        />
-                                                    </div>
-                                                    <span className="text-[10px] text-emerald-600 font-mono tabular-nums shrink-0">
+                                                    <Progress
+                                                        value={Math.min(extractAllProgress.percent, 99)}
+                                                        label={t('settings.uploading')}
+                                                        className="flex-1 h-1 max-w-[160px]"
+                                                    />
+                                                    <span className="text-[10px] text-app-text-secondary font-mono tabular-nums shrink-0">
                                                         {Math.min(extractAllProgress.percent, 99)}%
                                                     </span>
                                                 </div>
                                             ) : (
                                                 /* Extracting spinner */
                                                 <div className="flex items-center gap-1.5 mt-1">
-                                                    <Loader2 className="w-2.5 h-2.5 text-telegram-subtext animate-spin" />
-                                                    <span className="text-[10px] text-telegram-subtext">{t('archive.extracting')}</span>
+                                                    <Loader2 className="w-2.5 h-2.5 text-app-text-secondary animate-spin" aria-hidden="true" />
+                                                    <span className="text-[10px] text-app-text-secondary">{t('archive.extracting')}</span>
                                                 </div>
                                             )
                                         ) : extractAllEntryStatuses.current.get(i) === 'done' ? (
                                             <div className="flex items-center gap-1 mt-1">
-                                                <CheckCircle className="w-3 h-3 text-emerald-500" />
-                                                <span className="text-[10px] text-emerald-600">Extracted</span>
+                                                <CheckCircle className="w-3 h-3 shrink-0 text-app-success" aria-hidden="true" />
+                                                <span className="text-[10px] text-app-text-secondary">Extracted</span>
                                             </div>
                                         ) : extractAllEntryStatuses.current.get(i) === 'failed' ? (
                                             <div className="flex items-center gap-1 mt-1">
-                                                <XCircle className="w-3 h-3 text-red-500" />
-                                                <span className="text-[10px] text-red-500">{i18n.t("settings.desktop_notify_failed")}</span>
+                                                <XCircle className="w-3 h-3 shrink-0 text-app-danger" aria-hidden="true" />
+                                                <span className="text-[10px] text-app-danger">{i18n.t("settings.desktop_notify_failed")}</span>
                                             </div>
                                         ) : null}
                                     </div>
@@ -586,13 +635,13 @@ export function ArchiveViewerModal({
                                                     {formatBytes(entry.size)}
                                                 </p>
                                                 {entry.compressed_size !== entry.size && (
-                                                    <p className="text-[10px] text-telegram-subtext/60 font-mono">
+                                                    <p className="text-[10px] text-app-text-tertiary font-mono">
                                                         {formatBytes(entry.compressed_size)} compressed
                                                     </p>
                                                 )}
                                             </>
                                         ) : (
-                                            <p className="text-[10px] text-telegram-subtext/60">folder</p>
+                                            <p className="text-[10px] text-app-text-tertiary">folder</p>
                                         )}
                                     </div>
                                 </div>
@@ -603,12 +652,14 @@ export function ArchiveViewerModal({
 
                 {/* Footer */}
                 <div className="shrink-0 border-t border-app-border-subtle bg-app-surface-sunken/15 p-2">
-                    <button
+                    <Button
+                        variant="secondary"
+                        size="md"
                         onClick={onClose}
-                        className="quiet-control h-8 w-full border border-app-border px-4 text-ui font-medium text-app-text-secondary hover:text-app-text"
+                        className="w-full text-app-text-secondary hover:text-app-text"
                     >
                         {t('common.close')}
-                    </button>
+                    </Button>
                 </div>
             </div>
         </div>
@@ -644,9 +695,10 @@ function ExtractButton({ file, activeFolderId, folders, entryIndex, entryName, e
     const [folderMenuOpen, setFolderMenuOpen] = useState(false);
     const unlistenRef = useRef<UnlistenFn | null>(null);
     const menuRef = useRef<HTMLDivElement | null>(null);
+    const folderTriggerRef = useRef<HTMLButtonElement | null>(null);
     const { t } = useTranslation();
 
-    // Close folder menu on click outside
+    // Close folder menu on click outside or Escape
     useEffect(() => {
         if (!folderMenuOpen) return;
         const handleClickOutside = (e: MouseEvent) => {
@@ -654,8 +706,20 @@ function ExtractButton({ file, activeFolderId, folders, entryIndex, entryName, e
                 setFolderMenuOpen(false);
             }
         };
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                setFolderMenuOpen(false);
+                folderTriggerRef.current?.focus();
+            }
+        };
         document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+            window.removeEventListener('keydown', onKeyDown, true);
+        };
     }, [folderMenuOpen]);
 
     // Clean up listener on unmount
@@ -720,7 +784,7 @@ function ExtractButton({ file, activeFolderId, folders, entryIndex, entryName, e
             if (msg.includes('cancelled') || msg.includes('canceled')) {
                 toast.info('Extract cancelled');
             } else {
-                toast.error(`Failed: ${msg}`);
+                toast.error(userFacingError(e, t));
             }
         } finally {
             unlistenRef.current?.();
@@ -740,32 +804,35 @@ function ExtractButton({ file, activeFolderId, folders, entryIndex, entryName, e
     };
 
     const isBusy = extracting || uploading;
-    const label = extracting ? t('archive.extracting') : 'Uploading...';
+    const label = extracting ? t('archive.extracting') : t('settings.uploading');
     const progressPct = progress ? Math.min(progress.percent, 99) : 0;
     const showProgress = uploading && progress;
 
     return (
-        <div className="me-2 flex shrink-0 flex-col items-end gap-0.5" ref={menuRef}>
+        <div className="relative me-2 flex shrink-0 flex-col items-end gap-0.5" ref={menuRef}>
             <div className="flex items-center gap-0.5">
-                <button
+                <Button
+                    variant="primary"
+                    size="xs"
                     onClick={handleExtract}
-                    disabled={isBusy}
-                    className="quiet-control flex h-7 items-center gap-1 rounded-e-none bg-app-selected px-2 text-badge font-medium text-app-accent opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 disabled:opacity-50"
+                    disabled={isBusy || parentDisabled}
+                    leadingIcon={isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                    className="gap-1 rounded-e-none px-2 text-badge opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 disabled:opacity-50"
                     title={`Extract "${entryName}" (${formatBytes(entrySize)}) to ${targetFolderName}`}
                 >
-                    {isBusy ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                        <Download className="w-3 h-3" />
-                    )}
                     <span>{isBusy ? label : t('archive.extract')}</span>
-                </button>
+                </Button>
 
                 {/* Folder selector trigger */}
                 <button
+                    type="button"
+                    ref={folderTriggerRef}
                     onClick={(e) => { e.stopPropagation(); setFolderMenuOpen(o => !o); }}
-                    disabled={isBusy}
-                    className="quiet-control flex h-7 items-center rounded-s-none border-s border-app-accent/20 bg-app-selected px-1.5 text-app-accent opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 disabled:opacity-50"
+                    disabled={isBusy || parentDisabled}
+                    aria-expanded={folderMenuOpen}
+                    aria-haspopup="menu"
+                    aria-label={`${t('archive.extract_to')}: ${targetFolderName}`}
+                    className="quiet-control flex h-7 items-center rounded-s-none border-s border-app-accent-contrast/20 bg-app-accent px-1.5 text-app-accent-contrast opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 disabled:opacity-50"
                     title={`Target: ${targetFolderName}`}
                 >
                     <ChevronDown className={`w-2.5 h-2.5 transition-transform ${folderMenuOpen ? 'rotate-180' : ''}`} />
@@ -775,7 +842,8 @@ function ExtractButton({ file, activeFolderId, folders, entryIndex, entryName, e
             {/* Folder dropdown */}
             {folderMenuOpen && (
                 <div
-                    className="quiet-menu absolute end-2 z-[220] mt-8 w-48 overflow-hidden p-1 animate-in fade-in slide-in-from-top-1 duration-100"
+                    data-archive-folder-menu
+                    className="quiet-menu absolute end-0 top-full z-[220] mt-1 w-48 overflow-hidden p-1 ui-enter"
                     onClick={e => e.stopPropagation()}
                 >
                     <div className="border-b border-app-border-subtle px-2 py-1.5">
@@ -784,8 +852,9 @@ function ExtractButton({ file, activeFolderId, folders, entryIndex, entryName, e
                     <div className="max-h-48 overflow-y-auto py-1">
                         {/* Saved Messages */}
                         <button
-                            onClick={() => { setTargetFolderId(null); setFolderMenuOpen(false); }}
-                            className={`quiet-menu-item gap-2 text-start ${targetFolderId === null ? 'bg-app-selected text-app-accent' : 'text-app-text'}`}
+                            type="button"
+                            onClick={() => { setTargetFolderId(null); setFolderMenuOpen(false); folderTriggerRef.current?.focus(); }}
+                            className={`quiet-menu-item gap-2 text-start ${targetFolderId === null ? 'bg-app-selected text-app-accent-text' : 'text-app-text'}`}
                         >
                             <HardDrive className="w-3.5 h-3.5 shrink-0" />
                             <span className="truncate">{t('common.saved_messages')}</span>
@@ -796,9 +865,10 @@ function ExtractButton({ file, activeFolderId, folders, entryIndex, entryName, e
                         {/* Folders */}
                         {folders.map(f => (
                             <button
+                                type="button"
                                 key={f.id}
-                                onClick={() => { setTargetFolderId(f.id); setFolderMenuOpen(false); }}
-                                className={`quiet-menu-item gap-2 text-start ${targetFolderId === f.id ? 'bg-app-selected text-app-accent' : 'text-app-text'}`}
+                                onClick={() => { setTargetFolderId(f.id); setFolderMenuOpen(false); folderTriggerRef.current?.focus(); }}
+                                className={`quiet-menu-item gap-2 text-start ${targetFolderId === f.id ? 'bg-app-selected text-app-accent-text' : 'text-app-text'}`}
                             >
                                 <Folder className="w-3.5 h-3.5 shrink-0" />
                                 <span className="truncate">{f.name}</span>
@@ -814,12 +884,11 @@ function ExtractButton({ file, activeFolderId, folders, entryIndex, entryName, e
             {/* Inline progress bar — always visible during active upload */}
             {showProgress && (
                 <div className={`w-full flex items-center gap-1.5 transition-all ${uploading ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
-                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-app-border">
-                        <div
-                            className="h-full rounded-full bg-app-accent transition-all duration-300 ease-out"
-                            style={{ width: `${progressPct}%` }}
-                        />
-                    </div>
+                    <Progress
+                        value={progressPct}
+                        label={t('settings.uploading')}
+                        className="flex-1 h-1"
+                    />
                     <span className="shrink-0 font-mono text-badge tabular-nums text-app-text-tertiary">
                         {progressPct}%
                     </span>

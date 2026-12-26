@@ -11,7 +11,7 @@ export function RetryFailedUploadsButton({ count, busy, onRetry, touch = false }
   const { t } = useTranslation();
   if (!count && !busy) return null;
   return <Button size="sm" disabled={busy || !count} aria-busy={busy} onClick={onRetry}
-    className={touch ? 'min-h-11 max-w-full' : 'max-w-full'}
+    className={touch ? 'min-h-11 max-w-full tabular-nums' : 'max-w-full tabular-nums'}
     leadingIcon={<RotateCcw className={`h-3.5 w-3.5 shrink-0 ${busy ? 'animate-spin' : ''}`} aria-hidden="true" />}>
     {t('activity.retry_all_failed')} ({count})
   </Button>;
